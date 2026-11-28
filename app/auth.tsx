@@ -104,7 +104,7 @@ function GitHubIcon() {
   )
 }
 
-// Sign-in, all paths real: Hanzo IAM over OIDC PKCE against hanzo.id (direct or
+// Sign-in, all paths real: Hanzo IAM over OIDC PKCE against hanzo.ai (direct or
 // federated via Google / GitHub), a pasted API key proven against GET /v1/models
 // before it is kept, and local/offline entry into the app & Settings.
 export default function Auth() {

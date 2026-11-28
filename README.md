@@ -93,7 +93,7 @@ flow mirrors `bot/apps/ios`'s manual deploy: local signing, no EAS.
 
 ## Auth
 
-Identity is native Hanzo IAM (hanzo.id) over OIDC PKCE: public client
+Identity is native Hanzo IAM (hanzo.ai) over OIDC PKCE: public client
 `hanzo-mobile`, redirect `hanzo://oauth/mobile`, discovery at
 `/.well-known/openid-configuration`, token endpoint `/v1/iam/oauth/token`.
 Registering the `hanzo-mobile` client in IAM is the one server-side seed

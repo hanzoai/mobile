@@ -65,6 +65,10 @@ test('app/auth.tsx is wordmark-free centered pure-black login with Google, GitHu
 
   const rootLayout = fs.readFileSync(path.join(ROOT, 'app/_layout.tsx'), 'utf8')
   expect(rootLayout).toContain('telemetry={false}')
+
+  const store = fs.readFileSync(path.join(ROOT, 'lib/store.ts'), 'utf8')
+  expect(store).toContain("export const issuer = 'https://hanzo.ai'")
+  expect(store).not.toContain('hanzo.id')
 })
 
 test('app/(tabs)/settings.tsx implements shared @hanzo/gui Hanzo Dev grouped settings design', () => {

@@ -1,7 +1,7 @@
 import { refreshAsync } from 'expo-auth-session'
 import * as SecureStore from 'expo-secure-store'
 
-// The one credential slot. Either an IAM session from hanzo.id or a pasted
+// The one credential slot. Either an IAM session from hanzo.ai or a pasted
 // sk- API key — both are bearer values against api.hanzo.ai, so one shape
 // holds both: token is what a request sends; refresh and exp exist only for
 // the iam kind. Secrets live in the platform keychain only — never
@@ -9,7 +9,7 @@ import * as SecureStore from 'expo-secure-store'
 
 // The identity constants live with the credential they mint: auth.tsx signs
 // in with them, token() below renews with them.
-export const issuer = 'https://hanzo.id'
+export const issuer = 'https://hanzo.ai'
 export const client = 'hanzo-mobile'
 
 const slot = 'hanzo.credential'
@@ -51,7 +51,7 @@ const margin = 60_000
 
 let renewing: Promise<Credential | null> | null = null
 
-// Spends the refresh token against hanzo.id — the same native IAM grant the
+// Spends the refresh token against hanzo.ai — the same native IAM grant the
 // sign-in used, never a custom flow — and keeps the rotated pair. Concurrent
 // callers share one exchange, because IAM refresh tokens can be single-use
 // and a stampede would revoke the session it was trying to save. Failure

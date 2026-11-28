@@ -211,7 +211,7 @@ export default function Settings() {
             id: 'account-issuer',
             label: 'Identity Provider',
             subtitle: 'OIDC PKCE · Google, GitHub & Email',
-            value: 'hanzo.id',
+            value: 'hanzo.ai',
             icon: <Shield size={16} color="#a1a1aa" />,
           },
           {
