@@ -1,5 +1,5 @@
 import { Button, Card, Input, Separator, Spinner, Text, XStack, YStack } from '@hanzo/gui'
-import { exchangeCodeAsync, makeRedirectUri, useAuthRequest, useAutoDiscovery } from 'expo-auth-session'
+import { exchangeCodeAsync, useAuthRequest, useAutoDiscovery } from 'expo-auth-session'
 import { useRouter } from 'expo-router'
 import * as WebBrowser from 'expo-web-browser'
 import { useEffect, useState } from 'react'
@@ -10,6 +10,7 @@ import Svg, { ClipPath, Defs, G, LinearGradient, Path, Polygon, RadialGradient, 
 import { currentBase, reason, refusal, v1 } from '@/lib/api'
 import * as prefs from '@/lib/prefs'
 import * as store from '@/lib/store'
+import * as oauth from '@/lib/oauth'
 
 // Closes the auth browser tab when the redirect lands back on the deep link.
 WebBrowser.maybeCompleteAuthSession()
@@ -110,8 +111,8 @@ function GitHubIcon() {
 export default function Auth() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
-  const discovery = useAutoDiscovery(store.issuer)
-  const redirect = makeRedirectUri({ scheme: 'hanzo', path: 'oauth/mobile' })
+  const discovery = useAutoDiscovery(oauth.issuer)
+  const redirect = oauth.redirectUri
   const [request, response, prompt] = useAuthRequest(
     {
       clientId: store.client,
