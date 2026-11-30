@@ -10,6 +10,8 @@ shows the latest activity with quick actions.
 
 Full mobile setup & sideloading guide: <https://docs.hanzo.ai/docs/apps/mobile>
 
+Quick build & verification test command: `pnpm install && npx expo run:android --variant release`
+
 Expo SDK 57, expo-router, TypeScript, UI on @hanzo/gui 8.1.1 (RN-native).
 Dark only for v0: ground `#0a0a0a`, foreground `#fafafa`, hairlines as subtle
 alpha.
