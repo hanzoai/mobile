@@ -4,12 +4,13 @@ import { defaultModel, models } from '@/lib/models'
 // modality SKUs. The default may only be a text model — unless the catalog
 // holds nothing else, in which case the first id wins over inventing one.
 
-test('zen5 wins whenever the catalog carries it', () => {
+test('zen7 wins whenever the catalog carries it (fallback zen6 -> zen5)', () => {
+  expect(defaultModel(['zen-embedding', 'zen-image', 'zen5', 'zen6', 'zen7'])).toBe('zen7')
   expect(defaultModel(['zen-embedding', 'zen-image', 'zen5', 'zen5-mini'])).toBe('zen5')
 })
 
-test('without zen5, the first zen text generation wins — never a modality SKU', () => {
-  expect(defaultModel(['other-model', 'zen-image', 'zen-vl', 'zen5-mini'])).toBe('zen5-mini')
+test('without zen7/zen6/zen5, the first zen text generation wins — never a modality SKU', () => {
+  expect(defaultModel(['other-model', 'zen-image', 'zen-vl', 'zen7-mini'])).toBe('zen7-mini')
 })
 
 test('with only modality SKUs, the first id wins; no brand preference sneaks in', () => {

@@ -12,12 +12,16 @@ export async function models(): Promise<string[]> {
   return [...ids].sort()
 }
 
-// zen5 when the catalog carries it, else the first zen text generation, else
-// the first id at all. The modality trap: zen-<noun> ids (zen-image, zen-vl,
-// zen-voice, ...) are modality models, not chat text models, so the fallback
-// matches /^zen\d/ and never /^zen-/.
+// zen7 when the catalog carries it (fallback zen6 -> zen5 -> first zen text
+// generation -> first id). The modality trap: zen-<noun> ids (zen-image,
+// zen-vl, zen-voice, ...) are modality models, not chat text models, so the
+// fallback matches /^zen\d/ and never /^zen-/.
+export const DEFAULT_LOCAL_MODEL = 'zen7'
+
 export function defaultModel(ids: string[]): string | null {
-  if (ids.includes('zen5')) return 'zen5'
+  for (const preferred of ['zen7', 'zen6', 'zen5']) {
+    if (ids.includes(preferred)) return preferred
+  }
   return ids.find((id) => /^zen\d/.test(id)) ?? ids[0] ?? null
 }
 

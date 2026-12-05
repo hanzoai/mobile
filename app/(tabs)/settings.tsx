@@ -262,7 +262,7 @@ export default function Settings() {
             id: 'models-chat',
             label: 'Default Chat Model',
             subtitle: modelNote ?? 'Auto-selected from live /v1/models catalog',
-            value: model ?? 'zen5',
+            value: model ?? 'zen7',
             icon: <Cpu size={16} color="#a1a1aa" />,
           },
           {
