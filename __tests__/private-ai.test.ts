@@ -21,6 +21,15 @@ import {
   updateDeviceShareScope,
   type LinkedPrivateDevice,
 } from '@/lib/private-ai'
+import {
+  METHOD_LOCAL_AI_CHAT,
+  buildZapRequest,
+  buildZapResponse,
+  encodeUtf8,
+  parseZapRequest,
+  parseZapResponse,
+  type WebSocketLike,
+} from '@/lib/zap-ws'
 import * as store from '@/lib/store'
 
 function sseResponse(frames: string[], status = 200): Response {
@@ -144,9 +153,11 @@ describe('canonical model IDs and transport security', () => {
     expect(isPrivateModelId('hanzo/zen')).toBe(false)
   })
 
-  test('detects reasoning capability and formats device display labels', () => {
+  test('detects reasoning capability (including Zen 7 on private devices) and formats device display labels', () => {
     expect(supportsReasoning('hanzo/zen')).toBe(true)
     expect(supportsReasoning('device:dev_1:local:zen6-nano-9b-mlx')).toBe(true)
+    expect(supportsReasoning('device:src_isis:local:Zen7-35B-A3B-mlx-4bit-v5')).toBe(true)
+    expect(supportsReasoning('Zen7-35B-A3B-mlx-4bit-v5')).toBe(true)
     expect(supportsReasoning('zen-eco-4b-thinking')).toBe(true)
     expect(supportsReasoning('zen-vl')).toBe(false)
     expect(supportsReasoning('zen-image')).toBe(false)
@@ -167,6 +178,24 @@ describe('canonical model IDs and transport security', () => {
     expect(display).toEqual({
       title: 'Zen 6 Nano 9B',
       subtitle: 'Private · Mac Studio',
+      location: 'remote_private',
+    })
+
+    const zen7Display = formatModelDisplay('device:src_isis:local:Zen7-35B-A3B-mlx-4bit-v5', [
+      {
+        id: 'src_isis',
+        name: 'isis',
+        availability: 'online',
+        hardwareSummary: 'macOS · arm64',
+        shareScope: 'private',
+        owned: true,
+        models: [],
+        runningModels: ['Zen7-35B-A3B-mlx-4bit-v5'],
+      },
+    ])
+    expect(zen7Display).toEqual({
+      title: 'Zen 7 35B A3B v5',
+      subtitle: 'Private · isis',
       location: 'remote_private',
     })
   })
@@ -484,5 +513,158 @@ describe('remote start/stop, device:* routing, and ZERO silent cloud fallback', 
     await toggleFavorite('hanzo/zen')
     expect(getFavorites()).toEqual(['device:dev_1:local:zen6-nano-9b-mlx'])
     expect(isFavorite('hanzo/zen')).toBe(false)
+  })
+
+  test('fetchLinkedPrivateDevices preserves user private Zen 7 on isis and ignores CLI login providers', async () => {
+    await store.set({ kind: 'iam', token: 'jwt-valid' })
+    const fetcher = jest.fn(async () =>
+      new Response(
+        JSON.stringify({
+          sources: [
+            {
+              id: 'src_isis',
+              name: 'isis',
+              os: 'darwin',
+              arch: 'arm64',
+              state: 'online',
+              zap: 'wss://api.hanzo.ai/v1/devices/src_isis/zap',
+              providers: [
+                {
+                  provider: 'hanzo-engine',
+                  instance: 'Qwen4-35B-A3B-clean-4bit',
+                  kind: 'local_ai',
+                  state: 'ready',
+                  plan: 'available',
+                  models: ['Qwen4-35B-A3B-clean-4bit'],
+                },
+                {
+                  provider: 'hanzo-engine',
+                  instance: 'Zen7-35B-A3B-mlx-4bit-v5',
+                  kind: 'local_ai',
+                  state: 'ready',
+                  plan: 'loaded',
+                  models: ['Zen7-35B-A3B-mlx-4bit-v5'],
+                },
+                { provider: 'hanzo', instance: 'hanzo-gateway', kind: 'login', state: 'ready', plan: 'unified' },
+                { provider: 'claude', instance: 'claude', kind: 'login', state: 'ready' },
+              ],
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    )
+
+    const devices = await fetchLinkedPrivateDevices({ fetcher })
+    expect(devices).toHaveLength(1)
+    const isis = devices[0]!
+    // Running (loaded) Zen 7 sorts first; CLI login `hanzo-gateway` is NOT misclassified as a local model
+    expect(isis.models.map((m) => m.modelId)).toEqual(['Zen7-35B-A3B-mlx-4bit-v5', 'Qwen4-35B-A3B-clean-4bit'])
+    expect(isis.models[0]).toMatchObject({
+      id: 'device:src_isis:local:Zen7-35B-A3B-mlx-4bit-v5',
+      title: 'Zen 7 35B A3B v5',
+      variantLabel: 'MLX 4-bit',
+      running: true,
+      supportsReasoning: true,
+    })
+    expect(isis.models[1]?.running).toBe(false)
+    expect(isis.runningModels).toEqual(['Zen7-35B-A3B-mlx-4bit-v5'])
+  })
+
+  test('ZAP v2 binary codec matches Go reference golden hex and streams reasoning + content over WSS relay', async () => {
+    const goReqHex =
+      '5a415000020000c8100000003e000000070000000100000000000000100000000900000011000000090000006361702d746f6b656e68656c6c6f2d7a6170'
+    const goRespHex = '5a415000020000c81000000029000000c800000001000000000000000800000005000000776f726c64'
+    const builtReq = buildZapRequest({
+      method: 7,
+      promiseId: 1,
+      target: 0,
+      cap: encodeUtf8('cap-token'),
+      payload: encodeUtf8('hello-zap'),
+    })
+    const builtResp = buildZapResponse(200, 1, encodeUtf8('world'))
+    expect(Buffer.from(builtReq).toString('hex')).toBe(goReqHex)
+    expect(Buffer.from(builtResp).toString('hex')).toBe(goRespHex)
+    expect(parseZapRequest(builtReq).method).toBe(7)
+    expect(parseZapResponse(builtResp).status).toBe(200)
+
+    await store.set({ kind: 'iam', token: 'jwt-valid' })
+    const httpCalls: string[] = []
+    let capturedPayload: Record<string, unknown> | null = null
+
+    const fetcher = jest.fn(async (url: string, init?: RequestInit) => {
+      httpCalls.push(`${init?.method ?? 'GET'} ${url}`)
+      if (url.endsWith('/v1/devices/src_isis/dispatch')) {
+        return new Response(
+          JSON.stringify({
+            lease: 'lse_ws_1',
+            zap: 'wss://api.hanzo.ai/v1/devices/src_isis/zap',
+            provider: 'hanzo-engine',
+            instance: 'Zen7-35B-A3B-mlx-4bit-v5',
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.endsWith('/v1/devices/src_isis/dispatch/lse_ws_1')) {
+        return new Response(null, { status: 200 })
+      }
+      return new Response('unexpected', { status: 500 })
+    })
+
+    const wsFactory = (_url: string): WebSocketLike => {
+      const sock: WebSocketLike = {
+        binaryType: 'arraybuffer',
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data) {
+          const parsed = parseZapRequest(data)
+          expect(parsed.method).toBe(METHOD_LOCAL_AI_CHAT)
+          capturedPayload = JSON.parse(Buffer.from(parsed.payload).toString('utf8')) as Record<string, unknown>
+          const sse1 = 'data: {"choices":[{"delta":{"reasoning_content":"Thinking..."}}]}\n\n'
+          const sse2 = 'data: {"choices":[{"delta":{"content":"Hello from Zen 7!"}}]}\n\n'
+          const sse3 = 'data: [DONE]\n\n'
+          queueMicrotask(() => {
+            sock.onmessage?.({ data: buildZapResponse(206, parsed.promiseId, encodeUtf8(sse1)).buffer })
+            sock.onmessage?.({ data: buildZapResponse(206, parsed.promiseId, encodeUtf8(sse2 + sse3)).buffer })
+            sock.onmessage?.({ data: buildZapResponse(200, parsed.promiseId).buffer })
+          })
+        },
+        close() {},
+      }
+      queueMicrotask(() => sock.onopen?.({}))
+      return sock
+    }
+
+    let gotReasoning = ''
+    let gotContent = ''
+    await turn({
+      model: 'device:src_isis:local:Zen7-35B-A3B-mlx-4bit-v5',
+      messages: [{ id: '1', role: 'user', text: 'hi', at: Date.now() }],
+      reasoningEffort: 'high',
+      deviceName: 'isis',
+      fetcher,
+      wsFactory,
+      onReasoningDelta: (r) => {
+        gotReasoning += r
+      },
+      onDelta: (d) => {
+        gotContent += d
+      },
+    })
+
+    expect(gotReasoning).toBe('Thinking...')
+    expect(gotContent).toBe('Hello from Zen 7!')
+    expect(capturedPayload).toMatchObject({
+      model: 'Zen7-35B-A3B-mlx-4bit-v5',
+      reasoning_effort: 'high',
+      stream: true,
+      lease: 'lse_ws_1',
+    })
+    expect(httpCalls).toEqual([
+      'POST https://api.hanzo.ai/v1/devices/src_isis/dispatch',
+      'DELETE https://api.hanzo.ai/v1/devices/src_isis/dispatch/lse_ws_1',
+    ])
   })
 })

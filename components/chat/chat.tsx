@@ -184,13 +184,19 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
         setMessages((current) =>
           current.map((message) => (message.id === reply.id ? { ...message, text: message.text + delta } : message))
         ),
+      onReasoningDelta: (delta) =>
+        setMessages((current) =>
+          current.map((message) =>
+            message.id === reply.id ? { ...message, reasoning: (message.reasoning ?? '') + delta } : message
+          )
+        ),
     })
       .catch((error) => {
         const said = refuse(error)
         setMessages((current) => [
           // A reply that never received a token is removed rather than left
           // as a blank bubble pretending something was said.
-          ...current.filter((message) => message.id !== reply.id || message.text !== ''),
+          ...current.filter((message) => message.id !== reply.id || message.text !== '' || Boolean(message.reasoning)),
           note(said.message),
         ])
       })
@@ -390,7 +396,7 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
             keyboardDismissMode="interactive"
           />
         )}
-        <Composer streaming={streaming} onSend={send} onStop={stop} />
+        <Composer streaming={streaming} bottomInset={ephemeral ? insets.bottom : 0} onSend={send} onStop={stop} />
       </KeyboardAvoidingView>
 
       <Picker

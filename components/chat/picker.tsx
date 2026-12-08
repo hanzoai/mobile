@@ -197,7 +197,7 @@ export function Picker(props: {
           </XStack>
 
           {showReasoning ? (
-            <XStack items="center" justify="space-between" gap="$2">
+            <XStack items="center" justify="space-between" gap="$2" flexWrap="wrap">
               <Text color="rgba(255,255,255,0.58)" fontSize={12} fontWeight="500">
                 Reasoning
               </Text>
@@ -449,9 +449,9 @@ export function Picker(props: {
                                   props.onClose()
                                 }}
                               >
-                                <XStack items="center" gap="$2.5" flex={1}>
+                                <XStack items="center" gap="$2.5" flex={1} minW={0}>
                                   <StatusDot active={online && item.running} />
-                                  <YStack flex={1} gap={2}>
+                                  <YStack flex={1} minW={0} gap={2}>
                                     <Text
                                       color={selected ? '#ffffff' : '#e4e4e7'}
                                       fontSize={14}
@@ -466,7 +466,7 @@ export function Picker(props: {
                                   </YStack>
                                 </XStack>
 
-                                <XStack items="center" gap="$1.5">
+                                <XStack items="center" gap="$1.5" shrink={0}>
                                   {online ? (
                                     <Button
                                       size="$2"

@@ -14,6 +14,7 @@ import type { Shot } from './draft'
 // as removable thumbnails until the send consumes them.
 export function Composer(props: {
   streaming: boolean
+  bottomInset?: number
   onSend(text: string, shots: Shot[]): void
   onStop(): void
 }) {
@@ -47,7 +48,14 @@ export function Composer(props: {
   }
 
   return (
-    <YStack borderTopWidth={1} borderColor="$borderColor" px="$3" pt="$2.5" pb="$2.5" gap="$2">
+    <YStack
+      borderTopWidth={1}
+      borderColor="$borderColor"
+      px="$3"
+      pt="$2.5"
+      pb={Math.max(props.bottomInset ?? 0, 10)}
+      gap="$2"
+    >
       {shots.length > 0 ? (
         <XStack gap="$2" flexWrap="wrap">
           {shots.map((shot) => (

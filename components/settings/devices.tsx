@@ -181,7 +181,7 @@ export function DevicesSection(props: {
                     </Button>
                   </XStack>
 
-                  <XStack items="center" justify="space-between" gap="$2">
+                  <XStack items="center" justify="space-between" gap="$2" flexWrap="wrap">
                     <Text color="rgba(250,250,250,0.45)" fontSize={11}>
                       Share scope
                     </Text>
@@ -243,7 +243,7 @@ export function DevicesSection(props: {
                             borderTopWidth={mIdx > 0 ? 1 : 0}
                             borderColor="rgba(255,255,255,0.06)"
                           >
-                            <YStack flex={1} gap={1}>
+                            <YStack flex={1} minW={0} gap={1}>
                               <Text color="#fafafa" fontSize={13} fontWeight="500" numberOfLines={1}>
                                 {item.title}
                               </Text>
@@ -256,6 +256,7 @@ export function DevicesSection(props: {
                                 size="$2"
                                 height={28}
                                 px="$2.5"
+                                shrink={0}
                                 rounded={9999}
                                 bg={item.running ? '#16161c' : '#ffffff'}
                                 borderWidth={1}

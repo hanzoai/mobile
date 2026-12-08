@@ -1,5 +1,6 @@
 import { Text, XStack, YStack } from '@hanzo/gui'
-import { useEffect, useRef } from 'react'
+import { ChevronDown, ChevronRight } from '@hanzogui/lucide-icons-2'
+import { useEffect, useRef, useState } from 'react'
 import { Animated, Image } from 'react-native'
 
 // One message in a transcript. A note is neither side speaking — a refusal
@@ -9,6 +10,7 @@ export type Message = {
   id: string
   role: 'user' | 'assistant' | 'note'
   text: string
+  reasoning?: string
   images?: string[]
   at: number
 }
@@ -105,6 +107,54 @@ function Shots({ uris }: { uris: string[] }) {
   )
 }
 
+function ReasoningBlock({
+  reasoning,
+  thinking,
+}: {
+  reasoning: string
+  thinking: boolean
+}) {
+  const [override, setOverride] = useState<boolean | null>(null)
+  const expanded = override ?? thinking
+  return (
+    <YStack
+      bg="#0d0d10"
+      borderWidth={1}
+      borderColor="rgba(255,255,255,0.08)"
+      rounded="$4"
+      mb="$2"
+      overflow="hidden"
+    >
+      <XStack
+        px="$3"
+        py="$2"
+        items="center"
+        justify="space-between"
+        gap="$2"
+        pressStyle={{ bg: 'rgba(255,255,255,0.04)' }}
+        onPress={() => setOverride(!expanded)}
+        aria-label={expanded ? 'Collapse reasoning' : 'Expand reasoning'}
+      >
+        <Text color="rgba(250,250,250,0.58)" fontSize={12} fontWeight="500">
+          {thinking ? 'Thinking…' : 'Thought'}
+        </Text>
+        {expanded ? (
+          <ChevronDown size={14} color="rgba(250,250,250,0.45)" />
+        ) : (
+          <ChevronRight size={14} color="rgba(250,250,250,0.45)" />
+        )}
+      </XStack>
+      {expanded ? (
+        <YStack px="$3" pb="$2.5" borderTopWidth={1} borderColor="rgba(255,255,255,0.06)" pt="$2">
+          <Text selectable color="rgba(250,250,250,0.56)" fontSize={13} lineHeight={19}>
+            {reasoning.trim()}
+          </Text>
+        </YStack>
+      ) : null}
+    </YStack>
+  )
+}
+
 export function Bubble({ message, streaming }: { message: Message; streaming?: boolean }) {
   if (message.role === 'note') {
     return (
@@ -132,8 +182,11 @@ export function Bubble({ message, streaming }: { message: Message; streaming?: b
   }
 
   const split = parts(message.text)
+  const hasReasoning = Boolean(message.reasoning && message.reasoning.trim().length > 0)
+  const thinking = Boolean(streaming && hasReasoning && message.text.length === 0)
   return (
     <YStack px="$4" py="$1.5" self="stretch">
+      {hasReasoning ? <ReasoningBlock reasoning={message.reasoning!} thinking={thinking} /> : null}
       {split.map((part, index) =>
         part.code ? (
           <Slab key={index} part={part} />
@@ -144,7 +197,7 @@ export function Bubble({ message, streaming }: { message: Message; streaming?: b
           </Text>
         )
       )}
-      {streaming && (split.length === 0 || split[split.length - 1]!.code) ? <Cursor /> : null}
+      {streaming && !thinking && (split.length === 0 || split[split.length - 1]!.code) ? <Cursor /> : null}
     </YStack>
   )
 }

@@ -3,6 +3,15 @@ import { fetch as expoFetch } from 'expo/fetch'
 import { Refused, bearer, currentBase, reason, refusal, v1 } from './api'
 import * as prefs from './prefs'
 import { parser, utf8 } from './sse'
+import {
+  METHOD_LOCAL_AI_CHAT,
+  METHOD_LOCAL_AI_CONTROL,
+  ZapStatusError,
+  decodeUtf8,
+  isZapWebSocketRelayUrl,
+  zapWebSocketCall,
+  type WebSocketFactory,
+} from './zap-ws'
 
 export type ExecutionLocation = 'local' | 'remote_private' | 'cloud'
 export type DeviceAvailability = 'online' | 'offline' | 'sleeping' | 'revoked'
@@ -112,7 +121,7 @@ export function formatDeviceModelId(deviceId: string, modelId: string, provider 
 }
 
 const NON_REASONING_RE = /(?:^|[-_/])(image|img|tts|voice|video|vl|vision|embed|embedding|audio|whisper|ocr|rerank|nano-0\.6b|nano-2b)(?:$|[-_/])/i
-const REASONING_RE = /(?:think|reason|r1\b|zen6-nano-[49]b|zen-eco-4b|hanzo\/zen\b|zen-coder|zen6\b|zen5-coder|qwen3|qwen4|o1\b|o3\b|o4\b|claude-3\.7|claude-4|opus|sonnet|deepseek-r|coder)/i
+const REASONING_RE = /(?:think|reason|r1\b|zen7(?:$|[-_/.\d])|zen6-nano-[49]b|zen-eco-4b|hanzo\/zen\b|zen-coder|zen6\b|zen5-coder|qwen3|qwen4|o1\b|o3\b|o4\b|claude-3\.7|claude-4|opus|sonnet|deepseek-r|coder)/i
 
 export function supportsReasoning(modelId?: string | null): boolean {
   const parsed = parseModelRef(modelId)
@@ -155,6 +164,7 @@ export function formatPrivateModelTitle(repoOrId: string): string {
       if (/^qwen\d+(?:\.\d+)?$/i.test(part)) return `Qwen ${part.slice(4)}`
       if (/^\d+(?:\.\d+)?[bm]$/i.test(part)) return part.toUpperCase()
       if (/^a\d+b$/i.test(part)) return part.toUpperCase()
+      if (/^v\d+(?:\.\d+)?$/i.test(part)) return part.toLowerCase()
       if (/^vl$/i.test(part)) return 'VL'
       return part.charAt(0).toUpperCase() + part.slice(1)
     })
@@ -215,9 +225,12 @@ type RawCloudDeviceProvider = {
   instance?: string
   kind?: string
   state?: string
+  plan?: string
   models?: string[]
   shared?: boolean
 }
+
+const LOCAL_AI_ENGINE_RE = /^(?:hanzo-engine|hanzod|ollama|vllm|lmstudio|llama-cpp|mlx|zen-local|local)$/i
 
 type RawCloudDevice = {
   id?: string
@@ -350,11 +363,11 @@ export async function fetchLinkedPrivateDevices(opts?: {
     const seen = new Set<string>()
 
     const pushModel = (rawModel: string, running: boolean, rawProvider?: string) => {
-      const clean = rawModel.trim().replace(/^local:/i, '')
+      const clean = rawModel.trim().replace(/^local:/i, '').replace(/^hanzo-local\//i, '')
       if (!clean || clean === 'default' || seen.has(clean.toLowerCase())) return
       seen.add(clean.toLowerCase())
       const provider =
-        rawProvider && !/^(hanzo-engine|local)$/i.test(rawProvider.trim())
+        rawProvider && !/^(hanzo-engine|hanzod|local)$/i.test(rawProvider.trim())
           ? rawProvider.trim()
           : 'local'
       const canonicalId = formatDeviceModelId(id, clean, provider)
@@ -375,15 +388,20 @@ export async function fetchLinkedPrivateDevices(opts?: {
     }
     for (const p of row.providers ?? []) {
       const pState = String(p.state ?? '').toLowerCase()
-      const provRunning = pState === 'online' || pState === 'ready' || pState === 'active'
+      const pPlan = String(p.plan ?? '').toLowerCase()
+      const provReady = pState === 'online' || pState === 'ready' || pState === 'active'
+      const provRunning = provReady && pPlan !== 'available' && pPlan !== 'stopped' && pPlan !== 'unloaded'
+      const isLocalEngine = p.kind === 'local_ai' || LOCAL_AI_ENGINE_RE.test((p.provider ?? '').trim())
       if (Array.isArray(p.models) && p.models.length > 0) {
         for (const m of p.models) {
           if (typeof m === 'string') pushModel(m, provRunning && availability === 'online', p.provider)
         }
-      } else if (p.instance && /local|hanzo|mlx|ollama|engine/i.test(`${p.provider ?? ''} ${p.instance}`)) {
+      } else if (isLocalEngine && p.instance) {
         pushModel(p.instance, provRunning && availability === 'online', p.provider)
       }
     }
+
+    models.sort((a, b) => Number(b.running) - Number(a.running) || a.title.localeCompare(b.title))
 
     out.push({
       id,
@@ -497,13 +515,14 @@ export async function controlRemoteModel(
   deviceId: string,
   action: 'start' | 'stop',
   modelId: string,
-  opts?: { fetcher?: FetchLike; signal?: AbortSignal }
+  opts?: { fetcher?: FetchLike; wsFactory?: WebSocketFactory; signal?: AbortSignal }
 ): Promise<{ ok: true; data?: Record<string, unknown> }> {
   const auth = await bearer()
   if (!auth.Authorization) {
     throw new Refused(401, refusal(401, 'Sign in required for remote device control.'))
   }
   const fetchImpl = opts?.fetcher ?? defaultFetcher()
+  const cleanModelId = modelId.trim().replace(/^local:/i, '').replace(/^hanzo-local\//i, '')
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     Accept: 'application/json',
@@ -519,7 +538,7 @@ export async function controlRemoteModel(
         headers,
         body: JSON.stringify({
           provider: 'hanzo-engine',
-          instance: modelId || 'local',
+          instance: cleanModelId || 'local',
           action,
         }),
         signal: opts?.signal,
@@ -550,6 +569,36 @@ export async function controlRemoteModel(
     if (!safeZap) {
       throw new Refused(503, refusal(503, 'Device has no encrypted ZAP endpoint. Refusing insecure transport.'))
     }
+
+    const useWsRelay = isZapWebSocketRelayUrl(safeZap) && (Boolean(opts?.wsFactory) || !opts?.fetcher)
+    if (useWsRelay) {
+      const rawToken = auth.Authorization.replace(/^Bearer\s+/i, '').trim()
+      try {
+        const bodyBytes = await zapWebSocketCall({
+          url: safeZap,
+          token: rawToken,
+          method: METHOD_LOCAL_AI_CONTROL,
+          payload: { action, model: cleanModelId, lease: leaseId },
+          signal: opts?.signal,
+          wsFactory: opts?.wsFactory,
+        })
+        const rawText = decodeUtf8(bodyBytes)
+        let data: Record<string, unknown> | undefined
+        try {
+          data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : undefined
+        } catch {
+          data = undefined
+        }
+        return { ok: true, data }
+      } catch (err) {
+        if (err instanceof ZapStatusError) {
+          const kindStatus = err.status === 403 || err.status === 404 ? 403 : err.status
+          throw new Refused(err.status, refusal(kindStatus, reason(err.message) || err.message))
+        }
+        throw new Refused(503, refusal(503, `Could not reach device to ${action} ${cleanModelId}.`))
+      }
+    }
+
     const httpEndpoint = safeZap.replace(/^wss:/i, 'https:')
 
     let ctrlRes: Response
@@ -560,11 +609,11 @@ export async function controlRemoteModel(
           ...headers,
           ...(leaseId ? { 'X-Hanzo-Lease': leaseId } : {}),
         },
-        body: JSON.stringify({ model: modelId }),
+        body: JSON.stringify({ model: cleanModelId }),
         signal: opts?.signal,
       })
     } catch {
-      throw new Refused(503, refusal(503, `Could not reach device to ${action} ${modelId}.`))
+      throw new Refused(503, refusal(503, `Could not reach device to ${action} ${cleanModelId}.`))
     }
 
     const rawText = await ctrlRes.text().catch(() => '')
@@ -594,25 +643,54 @@ export type RemoteChatOptions = {
   knownDevice?: LinkedPrivateDevice
   signal?: AbortSignal
   onDelta(text: string): void
+  onReasoningDelta?(text: string): void
   fetcher?: FetchLike
+  wsFactory?: WebSocketFactory
 }
 
-function extractStreamText(payload: unknown): string {
-  if (!payload || typeof payload !== 'object') return ''
+export function extractStreamDelta(payload: unknown): { content: string; reasoning: string } {
+  if (!payload || typeof payload !== 'object') return { content: '', reasoning: '' }
   const rec = payload as {
-    choices?: { delta?: { content?: unknown }; message?: { content?: unknown }; text?: unknown }[]
+    choices?: {
+      delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown }
+      message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown }
+      text?: unknown
+    }[]
     delta?: unknown
-    message?: { content?: unknown }
+    message?: { content?: unknown; reasoning_content?: unknown }
     content?: unknown
+    reasoning_content?: unknown
   }
   const choice = rec.choices?.[0]
-  if (typeof choice?.delta?.content === 'string') return choice.delta.content
-  if (typeof choice?.message?.content === 'string') return choice.message.content
-  if (typeof choice?.text === 'string') return choice.text
-  if (typeof rec.delta === 'string') return rec.delta
-  if (typeof rec.message?.content === 'string') return rec.message.content
-  if (typeof rec.content === 'string') return rec.content
-  return ''
+  const content =
+    typeof choice?.delta?.content === 'string'
+      ? choice.delta.content
+      : typeof choice?.message?.content === 'string'
+        ? choice.message.content
+        : typeof choice?.text === 'string'
+          ? choice.text
+          : typeof rec.delta === 'string'
+            ? rec.delta
+            : typeof rec.message?.content === 'string'
+              ? rec.message.content
+              : typeof rec.content === 'string'
+                ? rec.content
+                : ''
+  const reasoning =
+    typeof choice?.delta?.reasoning_content === 'string'
+      ? choice.delta.reasoning_content
+      : typeof choice?.delta?.reasoning === 'string'
+        ? choice.delta.reasoning
+        : typeof choice?.message?.reasoning_content === 'string'
+          ? choice.message.reasoning_content
+          : typeof choice?.message?.reasoning === 'string'
+            ? choice.message.reasoning
+            : typeof rec.message?.reasoning_content === 'string'
+              ? rec.message.reasoning_content
+              : typeof rec.reasoning_content === 'string'
+                ? rec.reasoning_content
+                : ''
+  return { content, reasoning }
 }
 
 // Authenticated remote private inference over encrypted ZAP with lease cleanup.
@@ -670,6 +748,7 @@ export async function dispatchRemotePrivateChat(options: RemoteChatOptions): Pro
   }
 
   const fetchImpl = options.fetcher ?? streamFetcher()
+  const cleanModelId = parsed.modelId.trim().replace(/^local:/i, '').replace(/^hanzo-local\//i, '')
   const provider = !parsed.provider || parsed.provider === 'local' ? 'hanzo-engine' : parsed.provider
   const baseHeaders: Record<string, string> = {
     'content-type': 'application/json',
@@ -683,7 +762,7 @@ export async function dispatchRemotePrivateChat(options: RemoteChatOptions): Pro
       dispatchRes = await fetchImpl(v1(`/devices/${encodeURIComponent(parsed.deviceId)}/dispatch`), {
         method: 'POST',
         headers: { ...baseHeaders, Accept: 'application/json' },
-        body: JSON.stringify({ provider, instance: parsed.modelId }),
+        body: JSON.stringify({ provider, instance: cleanModelId }),
         signal: options.signal,
       })
     } catch {
@@ -737,18 +816,77 @@ export async function dispatchRemotePrivateChat(options: RemoteChatOptions): Pro
       )
     }
 
-    const httpEndpoint = safeZap.replace(/^wss:/i, 'https:')
     const payload: Record<string, unknown> = {
-      model: parsed.modelId,
+      model: cleanModelId,
       provider: lease.provider ?? provider,
-      instance: lease.instance ?? parsed.modelId,
+      instance: lease.instance ?? cleanModelId,
       messages: options.messages,
       stream: true,
+      ...(leaseId ? { lease: leaseId } : {}),
     }
     if (options.reasoningEffort && options.reasoningEffort !== 'off' && supportsReasoning(options.model)) {
       payload.reasoning_effort = options.reasoningEffort
     }
 
+    const handleSseFrame = (frameData: string) => {
+      if (frameData === '[DONE]') return
+      let chunk: { error?: { message?: unknown } | string } & Record<string, unknown>
+      try {
+        chunk = JSON.parse(frameData) as typeof chunk
+      } catch {
+        return
+      }
+      if (chunk.error) {
+        const said =
+          typeof chunk.error === 'object' && typeof chunk.error.message === 'string'
+            ? chunk.error.message
+            : typeof chunk.error === 'string'
+              ? chunk.error
+              : `${label} returned an inference error.`
+        throw new Refused(0, refusal(0, said))
+      }
+      const { content, reasoning } = extractStreamDelta(chunk)
+      if (reasoning) options.onReasoningDelta?.(reasoning)
+      if (content) options.onDelta(content)
+    }
+
+    const useWsRelay = isZapWebSocketRelayUrl(safeZap) && (Boolean(options.wsFactory) || !options.fetcher)
+    if (useWsRelay) {
+      const rawToken = auth.Authorization.replace(/^Bearer\s+/i, '').trim()
+      const feed = parser((frame) => handleSseFrame(frame.data))
+      const decoder = utf8()
+      try {
+        await zapWebSocketCall({
+          url: safeZap,
+          token: rawToken,
+          method: METHOD_LOCAL_AI_CHAT,
+          payload,
+          signal: options.signal,
+          wsFactory: options.wsFactory,
+          onChunk: (bytes) => feed.feed(decoder.decode(bytes)),
+        })
+        const tail = decoder.flush()
+        if (tail) feed.feed(tail)
+        return
+      } catch (error) {
+        if (options.signal?.aborted) return
+        if (error instanceof Refused) throw error
+        if (error instanceof ZapStatusError) {
+          const kindStatus = error.status === 403 || error.status === 404 ? 403 : error.status === 401 ? 401 : 503
+          const detail = reason(error.message) || error.message
+          throw new Refused(
+            error.status,
+            refusal(kindStatus, `${detail || `${label} is offline.`} Never silently routed to Cloud.`)
+          )
+        }
+        throw new Refused(
+          503,
+          refusal(503, `${label} became unreachable during inference. Never silently routed to Cloud.`)
+        )
+      }
+    }
+
+    const httpEndpoint = safeZap.replace(/^wss:/i, 'https:')
     let chatRes: Response
     try {
       chatRes = await fetchImpl(`${httpEndpoint}/v1/local-ai/chat`, {
@@ -798,32 +936,14 @@ export async function dispatchRemotePrivateChat(options: RemoteChatOptions): Pro
               : `${label} returned an error. Never silently routed to Cloud.`
         throw new Refused(503, refusal(503, msg))
       }
-      const text = extractStreamText(json)
-      if (text) options.onDelta(text)
+      const { content, reasoning } = extractStreamDelta(json)
+      if (reasoning) options.onReasoningDelta?.(reasoning)
+      if (content) options.onDelta(content)
       return
     }
 
     const reader = chatRes.body.getReader()
-    const feed = parser((frame) => {
-      if (frame.data === '[DONE]') return
-      let chunk: { error?: { message?: unknown } | string } & Record<string, unknown>
-      try {
-        chunk = JSON.parse(frame.data) as typeof chunk
-      } catch {
-        return
-      }
-      if (chunk.error) {
-        const said =
-          typeof chunk.error === 'object' && typeof chunk.error.message === 'string'
-            ? chunk.error.message
-            : typeof chunk.error === 'string'
-              ? chunk.error
-              : `${label} returned an inference error.`
-        throw new Refused(0, refusal(0, said))
-      }
-      const delta = extractStreamText(chunk)
-      if (delta) options.onDelta(delta)
-    })
+    const feed = parser((frame) => handleSseFrame(frame.data))
     const decoder = utf8()
     try {
       for (;;) {

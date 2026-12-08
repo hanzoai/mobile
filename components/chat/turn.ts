@@ -1,6 +1,7 @@
 import { Refused, refusal } from '@/lib/api'
 import {
   dispatchRemotePrivateChat,
+  extractStreamDelta,
   isPrivateModelId,
   supportsReasoning,
   type LinkedPrivateDevice,
@@ -8,6 +9,7 @@ import {
 } from '@/lib/private-ai'
 import * as runs from '@/lib/runs'
 import { sse } from '@/lib/sse'
+import type { WebSocketFactory } from '@/lib/zap-ws'
 
 import type { Message } from './message'
 
@@ -44,7 +46,7 @@ function wire(messages: Message[]): Wire[] {
 }
 
 type Chunk = {
-  choices?: { delta?: { content?: string } }[]
+  choices?: { delta?: { content?: string; reasoning_content?: string; reasoning?: string } }[]
   error?: unknown
 }
 
@@ -59,7 +61,9 @@ export async function turn(options: {
   knownDevice?: LinkedPrivateDevice
   signal?: AbortSignal
   onDelta(text: string): void
+  onReasoningDelta?(text: string): void
   fetcher?: (input: string, init?: RequestInit) => Promise<Response>
+  wsFactory?: WebSocketFactory
 }): Promise<void> {
   const run = runs.start({ kind: 'chat', title: options.model, phase: 'streaming' })
   const started = Date.now()
@@ -67,14 +71,14 @@ export async function turn(options: {
   let text = ''
   let stamp = 0
 
-  function narrate() {
+  function narrate(label?: string) {
     const now = Date.now()
     // Every frame would spam a native PiP surface; four a second reads live.
     if (now - stamp < 250) return
     stamp = now
     const rate = Math.round(count / Math.max((now - started) / 1000, 0.001))
     const lines = text.trimEnd().split('\n')
-    const last = lines[lines.length - 1]?.slice(0, 80) ?? ''
+    const last = label ?? (lines[lines.length - 1]?.slice(0, 80) ?? '')
     runs.update(run.id, { detail: last ? `${rate} tok/s · ${last}` : `${rate} tok/s` })
   }
 
@@ -83,6 +87,12 @@ export async function turn(options: {
     text += delta
     options.onDelta(delta)
     narrate()
+  }
+
+  function handleReasoningDelta(delta: string) {
+    count += 1
+    options.onReasoningDelta?.(delta)
+    narrate(text ? undefined : 'Thinking…')
   }
 
   try {
@@ -95,7 +105,9 @@ export async function turn(options: {
         knownDevice: options.knownDevice,
         signal: options.signal,
         fetcher: options.fetcher,
+        wsFactory: options.wsFactory,
         onDelta: handleDelta,
+        onReasoningDelta: handleReasoningDelta,
       })
     } else {
       const bodyPayload: Record<string, unknown> = {
@@ -128,10 +140,9 @@ export async function turn(options: {
                 : ''
             throw new Refused(0, refusal(0, said))
           }
-          const delta = chunk.choices?.[0]?.delta?.content
-          if (typeof delta === 'string' && delta) {
-            handleDelta(delta)
-          }
+          const { content, reasoning } = extractStreamDelta(chunk)
+          if (reasoning) handleReasoningDelta(reasoning)
+          if (content) handleDelta(content)
         },
         options.signal
       )
