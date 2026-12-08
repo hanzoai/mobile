@@ -1,4 +1,11 @@
 import { Refused, refusal } from '@/lib/api'
+import {
+  dispatchRemotePrivateChat,
+  isPrivateModelId,
+  supportsReasoning,
+  type LinkedPrivateDevice,
+  type ReasoningEffort,
+} from '@/lib/private-ai'
 import * as runs from '@/lib/runs'
 import { sse } from '@/lib/sse'
 
@@ -41,15 +48,18 @@ type Chunk = {
   error?: unknown
 }
 
-// One streaming chat turn against /v1/chat/completions. Deltas surface
-// through onDelta as they arrive; the run registry carries the turn for PiP
-// and the widget — started as streaming, detail a rolling tokens-per-second
-// with the last line, ended when the stream finishes however it finishes.
+// One streaming chat turn. Private models (`local:*` and `device:*`) route
+// strictly through `dispatchRemotePrivateChat` with ZERO silent cloud fallback.
+// Cloud models stream against `/v1/chat/completions`.
 export async function turn(options: {
   model: string
   messages: Message[]
+  reasoningEffort?: ReasoningEffort
+  deviceName?: string
+  knownDevice?: LinkedPrivateDevice
   signal?: AbortSignal
   onDelta(text: string): void
+  fetcher?: (input: string, init?: RequestInit) => Promise<Response>
 }): Promise<void> {
   const run = runs.start({ kind: 'chat', title: options.model, phase: 'streaming' })
   const started = Date.now()
@@ -68,43 +78,64 @@ export async function turn(options: {
     runs.update(run.id, { detail: last ? `${rate} tok/s · ${last}` : `${rate} tok/s` })
   }
 
+  function handleDelta(delta: string) {
+    count += 1
+    text += delta
+    options.onDelta(delta)
+    narrate()
+  }
+
   try {
-    await sse(
-      '/chat/completions',
-      { body: JSON.stringify({ model: options.model, messages: wire(options.messages), stream: true }) },
-      (frame) => {
-        if (frame.data === '[DONE]') return
-        let chunk: Chunk
-        try {
-          chunk = JSON.parse(frame.data) as Chunk
-        } catch {
-          // A malformed frame is dropped, not fatal — the terminator or the
-          // reader ending still closes the turn.
-          return
-        }
-        if (chunk.error) {
-          // Some gateways refuse mid-stream with an error chunk instead of a
-          // status. Surface the server's own sentence when it stated one.
-          const said =
-            typeof chunk.error === 'object' && typeof (chunk.error as { message?: unknown }).message === 'string'
-              ? ((chunk.error as { message: string }).message)
-              : ''
-          throw new Refused(0, refusal(0, said))
-        }
-        const delta = chunk.choices?.[0]?.delta?.content
-        if (typeof delta === 'string' && delta) {
-          count += 1
-          text += delta
-          options.onDelta(delta)
-          narrate()
-        }
-      },
-      options.signal
-    )
-    // The history ring keeps the phase a run ended in; a bare end would file
-    // success, abort and failure all as 'streaming', and a failed turn would
-    // read as a quietly finished one on the tasks board. An abort resolves the
-    // stream quietly (stopping is a finish, not a failure), so it lands here.
+    if (isPrivateModelId(options.model)) {
+      await dispatchRemotePrivateChat({
+        model: options.model,
+        messages: wire(options.messages),
+        reasoningEffort: options.reasoningEffort,
+        deviceName: options.deviceName,
+        knownDevice: options.knownDevice,
+        signal: options.signal,
+        fetcher: options.fetcher,
+        onDelta: handleDelta,
+      })
+    } else {
+      const bodyPayload: Record<string, unknown> = {
+        model: options.model,
+        messages: wire(options.messages),
+        stream: true,
+      }
+      if (options.reasoningEffort && options.reasoningEffort !== 'off' && supportsReasoning(options.model)) {
+        bodyPayload.reasoning_effort = options.reasoningEffort
+      }
+      await sse(
+        '/chat/completions',
+        { body: JSON.stringify(bodyPayload) },
+        (frame) => {
+          if (frame.data === '[DONE]') return
+          let chunk: Chunk
+          try {
+            chunk = JSON.parse(frame.data) as Chunk
+          } catch {
+            // A malformed frame is dropped, not fatal — the terminator or the
+            // reader ending still closes the turn.
+            return
+          }
+          if (chunk.error) {
+            // Some gateways refuse mid-stream with an error chunk instead of a
+            // status. Surface the server's own sentence when it stated one.
+            const said =
+              typeof chunk.error === 'object' && typeof (chunk.error as { message?: unknown }).message === 'string'
+                ? (chunk.error as { message: string }).message
+                : ''
+            throw new Refused(0, refusal(0, said))
+          }
+          const delta = chunk.choices?.[0]?.delta?.content
+          if (typeof delta === 'string' && delta) {
+            handleDelta(delta)
+          }
+        },
+        options.signal
+      )
+    }
     runs.end(run.id, { phase: options.signal?.aborted ? 'stopped' : 'done' })
   } catch (error) {
     const stopped = options.signal?.aborted === true

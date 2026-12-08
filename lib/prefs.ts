@@ -1,12 +1,16 @@
 import { base, setBase } from './api'
 import * as gen from './gen'
 
+export type ReasoningEffortPref = 'off' | 'low' | 'medium' | 'high'
+
 export type Prefs = {
   guestMode: boolean
   apiBase: string
   localNodeEnabled: boolean
   localNodeUrl: string
   pipEnabled: boolean
+  favorites: string[]
+  reasoningEffort: ReasoningEffortPref
 }
 
 export type SettingsRowMeta = {
@@ -30,6 +34,25 @@ const defaults: Prefs = {
   localNodeEnabled: false,
   localNodeUrl: DEFAULT_LOCAL_NODE,
   pipEnabled: true,
+  favorites: [],
+  reasoningEffort: 'medium',
+}
+
+function normalizeEffort(value: unknown): ReasoningEffortPref {
+  return value === 'off' || value === 'low' || value === 'medium' || value === 'high' ? value : 'medium'
+}
+
+function normalizeFavorites(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item === 'string' && item.trim() && !seen.has(item.trim())) {
+      seen.add(item.trim())
+      out.push(item.trim())
+    }
+  }
+  return out
 }
 
 type StorageLike = {
@@ -93,6 +116,8 @@ export async function hydrate(): Promise<Prefs> {
               ? parsed.localNodeUrl.trim()
               : DEFAULT_LOCAL_NODE,
           pipEnabled: parsed.pipEnabled !== false,
+          favorites: normalizeFavorites(parsed.favorites),
+          reasoningEffort: normalizeEffort(parsed.reasoningEffort),
         }
       }
     } catch {
@@ -106,7 +131,12 @@ export async function hydrate(): Promise<Prefs> {
 }
 
 export async function update(patch: Partial<Prefs>): Promise<Prefs> {
-  state = { ...state, ...patch }
+  state = {
+    ...state,
+    ...patch,
+    ...(patch.favorites !== undefined ? { favorites: normalizeFavorites(patch.favorites) } : {}),
+    ...(patch.reasoningEffort !== undefined ? { reasoningEffort: normalizeEffort(patch.reasoningEffort) } : {}),
+  }
   hydrated = true
   applyRuntime(state)
   emit()
@@ -118,7 +148,7 @@ export async function update(patch: Partial<Prefs>): Promise<Prefs> {
 }
 
 export function resetForTests(): void {
-  state = { ...defaults }
+  state = { ...defaults, favorites: [] }
   hydrated = false
   applyRuntime(state)
   emit()

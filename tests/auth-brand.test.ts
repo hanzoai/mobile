@@ -27,7 +27,7 @@ test('package.json and app.json versions match v2.3.5+ and enforce pure #000000 
     }
   }
   expect(pkg.version).toBe(appJson.expo.version)
-  expect(pkg.version).toBe('2.3.6')
+  expect(pkg.version).toBe('2.3.8')
   expect(appJson.expo.backgroundColor).toBe('#000000')
   expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe('#000000')
   expect(appJson.expo.icon).toBe('./assets/icon.png')

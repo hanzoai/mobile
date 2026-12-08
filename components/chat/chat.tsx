@@ -1,13 +1,23 @@
-import { Button, Card, Spinner, Text, XStack, YStack } from '@hanzo/gui'
+import { Button, Card, Text, XStack, YStack } from '@hanzo/gui'
 import { ChevronDown, Ghost, Trash2, X } from '@hanzogui/lucide-icons-2'
 import { useFocusEffect, useRouter } from 'expo-router'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { FlatList, KeyboardAvoidingView, Platform } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { refuse, type Refusal } from '@/lib/api'
 import { defaultModel, models, vision } from '@/lib/models'
 import * as prefs from '@/lib/prefs'
+import {
+  controlRemoteModel,
+  fetchLinkedPrivateDevices,
+  formatModelDisplay,
+  isPrivateModelId,
+  parseModelRef,
+  toggleFavorite,
+  type LinkedPrivateDevice,
+  type ReasoningEffort,
+} from '@/lib/private-ai'
 import { token } from '@/lib/store'
 
 import { Composer } from './composer'
@@ -35,6 +45,7 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
   const insets = useSafeAreaInsets()
   const list = useRef<FlatList<Message>>(null)
   const abort = useRef<AbortController | null>(null)
+  const currentPrefs = useSyncExternalStore(prefs.subscribe, prefs.snapshot)
 
   const [signed, setSigned] = useState<boolean | null>(null)
   const [guest, setGuest] = useState<boolean>(false)
@@ -44,7 +55,25 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
   const [model, setModel] = useState<string | null>(null)
   const [ids, setIds] = useState<string[] | null>(null)
   const [catalogNote, setCatalogNote] = useState<Refusal | null>(null)
+  const [devices, setDevices] = useState<LinkedPrivateDevice[]>([])
+  const [devicesLoading, setDevicesLoading] = useState(false)
+  const [devicesError, setDevicesError] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
+
+  const refreshDevices = useCallback(() => {
+    setDevicesLoading(true)
+    setDevicesError(null)
+    fetchLinkedPrivateDevices()
+      .then((found) => {
+        setDevices(found)
+      })
+      .catch((error) => {
+        setDevicesError(refuse(error).message)
+      })
+      .finally(() => {
+        setDevicesLoading(false)
+      })
+  }, [])
 
   // Re-check the credential on every focus so returning from /auth or from a
   // sign-out in Settings flips the surface without a restart.
@@ -55,11 +84,12 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
         if (!live) return
         setGuest(loadedPrefs.guestMode)
         setSigned(value !== null)
+        if (value !== null) refreshDevices()
       })
       return () => {
         live = false
       }
-    }, [])
+    }, [refreshDevices])
   )
 
   const catalog = useCallback(() => {
@@ -73,7 +103,8 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
         setIds(null)
         setCatalogNote(refuse(error))
       })
-  }, [])
+    refreshDevices()
+  }, [refreshDevices])
 
   useEffect(() => {
     if (signed) catalog()
@@ -100,10 +131,28 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
   // The unmount must not leave a stream running into dead state.
   useEffect(() => () => abort.current?.abort(), [])
 
+  const modelDisplay = useMemo(() => formatModelDisplay(model, devices), [model, devices])
+
+  const activeDevice = useMemo(() => {
+    const parsed = parseModelRef(model)
+    if (parsed.kind !== 'remote_private' || !parsed.deviceId) return undefined
+    return devices.find((d) => d.id === parsed.deviceId)
+  }, [model, devices])
+
+  async function handleControlModel(deviceId: string, action: 'start' | 'stop', modelId: string) {
+    await controlRemoteModel(deviceId, action, modelId)
+    refreshDevices()
+  }
+
+  function handleReasoningEffort(effort: ReasoningEffort) {
+    void prefs.update({ reasoningEffort: effort })
+  }
+
   function send(text: string, shots: Shot[]) {
     if (streaming) return
-    // An attached image sends the turn to the vision modality model.
-    const used = shots.length ? vision : model
+    // Attached images route to the vision modality on Cloud; private models
+    // stay strictly private and never silently switch to Cloud vision.
+    const used = shots.length && !isPrivateModelId(model) ? vision : model
     if (!used) {
       setMessages((current) => [
         ...current,
@@ -127,6 +176,9 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
     turn({
       model: used,
       messages: sent,
+      reasoningEffort: currentPrefs.reasoningEffort,
+      deviceName: activeDevice?.name,
+      knownDevice: activeDevice,
       signal: control.signal,
       onDelta: (delta) =>
         setMessages((current) =>
@@ -181,7 +233,7 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
             {ephemeral ? 'Private chat' : 'Hanzo Local Mode'}
           </Text>
           <Text color="rgba(250,250,250,0.58)" fontSize={14} lineHeight={20}>
-            Sign in with Hanzo ID for cloud models, or configure a local hanzod node and custom gateway in Settings.
+            Sign in with Hanzo ID for cloud models and linked private devices, or configure a local node in Settings.
           </Text>
           <XStack gap="$2.5" mt="$2">
             <Button
@@ -222,8 +274,9 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
         justify="space-between"
         borderBottomWidth={1}
         borderColor="$borderColor"
+        gap="$2"
       >
-        <XStack items="center" gap="$2" flex={1}>
+        <XStack items="center" gap="$2">
           {ephemeral ? (
             <Button
               size="$2.5"
@@ -245,22 +298,38 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
             ) : null}
           </YStack>
         </XStack>
-        <XStack items="center" gap="$2">
-          <Button
-            size="$2.5"
-            bg="$color2"
+
+        <XStack items="center" gap="$2" shrink={1}>
+          <XStack
+            bg="#0d0d10"
             borderWidth={1}
-            borderColor="$borderColor"
+            borderColor="rgba(255,255,255,0.1)"
             rounded="$10"
             px="$3"
-            onPress={() => setPicking(true)}
-            iconAfter={<ChevronDown size={14} color="$color10" />}
+            py={modelDisplay.subtitle ? '$1.5' : '$2'}
+            items="center"
+            gap="$2"
+            maxW={230}
+            pressStyle={{ bg: 'rgba(255,255,255,0.06)' }}
+            onPress={() => {
+              refreshDevices()
+              setPicking(true)
+            }}
             aria-label="Pick model"
           >
-            <Text color="$color11" fontSize={13}>
-              {model ?? 'model'}
-            </Text>
-          </Button>
+            <YStack shrink={1}>
+              <Text color="#fafafa" fontSize={13} fontWeight="500" numberOfLines={1}>
+                {modelDisplay.title}
+              </Text>
+              {modelDisplay.subtitle ? (
+                <Text color="rgba(255,255,255,0.5)" fontSize={10} numberOfLines={1}>
+                  {modelDisplay.subtitle}
+                </Text>
+              ) : null}
+            </YStack>
+            <ChevronDown size={14} color="$color10" />
+          </XStack>
+
           {ephemeral ? (
             <Button
               size="$2.5"
@@ -297,7 +366,9 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
               {ephemeral
                 ? 'This conversation is never stored and clears when you leave.'
                 : model
-                  ? `Ask anything — ${model} answers.`
+                  ? modelDisplay.subtitle
+                    ? `${modelDisplay.title} · ${modelDisplay.subtitle}`
+                    : `Ask anything — ${modelDisplay.title} answers.`
                   : catalogNote
                     ? catalogNote.message
                     : 'Loading the model catalog.'}
@@ -328,8 +399,17 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
         model={model}
         ids={ids}
         note={catalogNote}
+        devices={devices}
+        devicesLoading={devicesLoading}
+        devicesError={devicesError}
+        favorites={currentPrefs.favorites}
+        reasoningEffort={currentPrefs.reasoningEffort}
         onPick={setModel}
         onReload={catalog}
+        onToggleFavorite={(target) => void toggleFavorite(target)}
+        onReasoningEffort={handleReasoningEffort}
+        onControlModel={handleControlModel}
+        onOpenDevicesSettings={() => router.push('/(tabs)/settings')}
       />
     </YStack>
   )

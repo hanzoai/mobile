@@ -14,7 +14,6 @@ import {
   Server,
   Shield,
   Smartphone,
-  Sparkles,
   Terminal,
   User,
   Wifi,
@@ -25,6 +24,7 @@ import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { DevicesSection } from '@/components/settings/devices'
 import {
   SETTINGS_CARD_BG,
   SETTINGS_CARD_BORDER,
@@ -36,6 +36,14 @@ import {
 import { base, refuse } from '@/lib/api'
 import { defaultModel, models } from '@/lib/models'
 import * as prefs from '@/lib/prefs'
+import {
+  controlRemoteModel,
+  fetchLinkedPrivateDevices,
+  revokeDeviceAccess,
+  updateDeviceShareScope,
+  type DeviceShareScope,
+  type LinkedPrivateDevice,
+} from '@/lib/private-ai'
 import * as store from '@/lib/store'
 
 import type { ReactNode } from 'react'
@@ -75,12 +83,30 @@ export default function Settings() {
   const [credential, setCredential] = useState<store.Credential | null | undefined>(undefined)
   const [model, setModel] = useState<string | null>(null)
   const [modelNote, setModelNote] = useState<string | null>(null)
+  const [devices, setDevices] = useState<LinkedPrivateDevice[]>([])
+  const [devicesLoading, setDevicesLoading] = useState(false)
+  const [devicesError, setDevicesError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [editingGateway, setEditingGateway] = useState(false)
   const [gatewayDraft, setGatewayDraft] = useState(currentPrefs.apiBase)
   const [editingNode, setEditingNode] = useState(false)
   const [nodeDraft, setNodeDraft] = useState(currentPrefs.localNodeUrl)
   const [nodeStatus, setNodeStatus] = useState<string | null>(null)
+
+  const refreshDevices = useCallback(() => {
+    setDevicesLoading(true)
+    setDevicesError(null)
+    fetchLinkedPrivateDevices()
+      .then((found) => {
+        setDevices(found)
+      })
+      .catch((error) => {
+        setDevicesError(refuse(error).message)
+      })
+      .finally(() => {
+        setDevicesLoading(false)
+      })
+  }, [])
 
   useFocusEffect(
     useCallback(() => {
@@ -96,8 +122,11 @@ export default function Settings() {
         if (!stored) {
           setModel(null)
           setModelNote(null)
+          setDevices([])
+          setDevicesError(null)
           return
         }
+        refreshDevices()
         models()
           .then((ids) => {
             if (!live) return
@@ -113,7 +142,7 @@ export default function Settings() {
       return () => {
         live = false
       }
-    }, [])
+    }, [refreshDevices])
   )
 
   async function out() {
@@ -122,6 +151,7 @@ export default function Settings() {
     setCredential(null)
     setModel(null)
     setModelNote(null)
+    setDevices([])
     router.replace('/auth')
   }
 
@@ -146,20 +176,37 @@ export default function Settings() {
     }
   }
 
+  async function handleShareScope(deviceId: string, scope: DeviceShareScope) {
+    await updateDeviceShareScope(deviceId, scope)
+    setDevices((current) =>
+      current.map((dev) => (dev.id === deviceId ? { ...dev, shareScope: scope } : dev))
+    )
+  }
+
+  async function handleControlModel(deviceId: string, action: 'start' | 'stop', modelId: string) {
+    await controlRemoteModel(deviceId, action, modelId)
+    refreshDevices()
+  }
+
+  async function handleRevoke(deviceId: string) {
+    await revokeDeviceAccess(deviceId)
+    setDevices((current) => current.filter((dev) => dev.id !== deviceId))
+  }
+
   const payload = credential?.kind === 'iam' ? claims(credential.token) : null
   const email = said(payload, ['email', 'preferred_username'])
   const org = said(payload, ['org', 'org_name', 'org_id'])
-  const version = Constants.expoConfig?.version ?? '2.3.6'
+  const version = Constants.expoConfig?.version ?? '2.3.8'
 
   const accountSubtitle =
     credential === undefined
-      ? 'Checking device keychain…'
+      ? 'Checking keychain…'
       : credential === null
         ? currentPrefs.guestMode
-          ? 'Local / guest session · tap to sign in'
-          : 'Not signed in on this device'
+          ? 'Local session · tap to sign in'
+          : 'Not signed in'
         : credential.kind === 'iam'
-          ? [email ?? 'Hanzo ID SSO', org].filter(Boolean).join(' · ')
+          ? [email ?? 'Hanzo ID', org].filter(Boolean).join(' · ')
           : `API key ${credential.token.slice(0, 8)}…`
 
   const groups = useMemo<prefs.SettingsGroupMeta<RenderedRow>[]>(
@@ -169,7 +216,7 @@ export default function Settings() {
         rows: [
           {
             id: 'account-status',
-            label: credential ? 'Hanzo Account' : 'Sign in to Hanzo',
+            label: credential ? 'Hanzo Account' : 'Sign in',
             subtitle: accountSubtitle,
             value: credential ? (credential.kind === 'iam' ? 'Hanzo ID' : 'API Key') : 'Sign in',
             icon: credential ? <User size={16} color="#fafafa" /> : <LogIn size={16} color="#fafafa" />,
@@ -209,15 +256,15 @@ export default function Settings() {
           },
           {
             id: 'account-issuer',
-            label: 'Identity Provider',
-            subtitle: 'OIDC PKCE · Google, GitHub & Email',
-            value: 'hanzo.ai',
+            label: 'Identity',
+            subtitle: 'OIDC PKCE · hanzo.ai',
+            value: 'Hanzo ID',
             icon: <Shield size={16} color="#a1a1aa" />,
           },
           {
             id: 'account-keychain',
-            label: 'Credential Storage',
-            subtitle: 'Hardware-backed platform SecureStore',
+            label: 'Keychain',
+            subtitle: 'Hardware-backed SecureStore',
             value: credential ? 'Active' : 'Empty',
             icon: <Key size={16} color="#a1a1aa" />,
           },
@@ -229,21 +276,14 @@ export default function Settings() {
           {
             id: 'appearance-theme',
             label: 'Theme',
-            subtitle: 'True-black OLED canvas across all surfaces',
+            subtitle: 'True-black OLED canvas',
             value: 'Pure Black',
             icon: <Palette size={16} color="#a1a1aa" />,
           },
           {
-            id: 'appearance-brand',
-            label: 'UI Design System',
-            subtitle: 'Shared Hanzo Dev & Desktop tokens',
-            value: '@hanzo/gui',
-            icon: <Sparkles size={16} color="#a1a1aa" />,
-          },
-          {
             id: 'appearance-pip',
-            label: 'Live Run Picture-in-Picture',
-            subtitle: 'Keep active agent & voice runs visible',
+            label: 'Picture-in-Picture',
+            subtitle: 'Keep active runs visible',
             value: currentPrefs.pipEnabled ? 'On' : 'Off',
             icon: <Layers size={16} color="#a1a1aa" />,
             trailing: (
@@ -261,21 +301,21 @@ export default function Settings() {
           {
             id: 'models-chat',
             label: 'Default Chat Model',
-            subtitle: modelNote ?? 'Auto-selected from live /v1/models catalog',
-            value: model ?? 'zen5',
+            subtitle: modelNote ?? 'Live /v1/models catalog',
+            value: model ?? 'hanzo/zen',
             icon: <Cpu size={16} color="#a1a1aa" />,
           },
           {
             id: 'models-gen',
-            label: 'Gen Coding Harness',
-            subtitle: 'Cloud & local hanzod agentic sessions',
+            label: 'Gen Harness',
+            subtitle: 'Cloud & local hanzod sessions',
             value: 'enso-auto',
             icon: <Terminal size={16} color="#a1a1aa" />,
           },
           {
             id: 'models-vision',
-            label: 'Multimodal Vision',
-            subtitle: 'Used automatically when images are attached',
+            label: 'Vision',
+            subtitle: 'Used for cloud image turns',
             value: 'zen-vl',
             icon: <Eye size={16} color="#a1a1aa" />,
           },
@@ -295,9 +335,9 @@ export default function Settings() {
         rows: [
           {
             id: 'local-enabled',
-            label: 'Use Local hanzod Node',
-            subtitle: 'Route Gen coding sessions to LAN or localhost node',
-            value: currentPrefs.localNodeEnabled ? 'Enabled' : 'Off',
+            label: 'Direct hanzod Node',
+            subtitle: 'Route Gen coding sessions to LAN node',
+            value: currentPrefs.localNodeEnabled ? 'On' : 'Off',
             icon: <Server size={16} color="#a1a1aa" />,
             trailing: (
               <SettingsPillToggle
@@ -312,7 +352,7 @@ export default function Settings() {
             id: 'local-endpoint',
             label: 'Node Endpoint',
             subtitle: currentPrefs.localNodeUrl,
-            value: nodeStatus ?? (editingNode ? 'Editing' : 'Configure'),
+            value: nodeStatus ?? (editingNode ? 'Editing' : 'Edit'),
             icon: <Wifi size={16} color="#a1a1aa" />,
             showChevron: !editingNode,
             onPress: () => setEditingNode((v) => !v),
@@ -325,14 +365,12 @@ export default function Settings() {
           {
             id: 'about-version',
             label: 'Version',
-            subtitle: 'Hanzo Mobile Release',
             value: `v${version}`,
             icon: <Info size={16} color="#a1a1aa" />,
           },
           {
             id: 'about-package',
-            label: 'Bundle Identifier',
-            subtitle: 'Android & iOS Universal Binary',
+            label: 'Bundle ID',
             value: 'ai.hanzo.mobile',
             icon: <Smartphone size={16} color="#a1a1aa" />,
           },
@@ -340,7 +378,6 @@ export default function Settings() {
             id: 'about-privacy',
             label: 'Privacy & Terms',
             subtitle: 'hanzo.ai/privacy',
-            value: 'Open',
             icon: <ExternalLink size={16} color="#a1a1aa" />,
             showChevron: true,
             onPress: () => void Linking.openURL('https://hanzo.ai/privacy'),
@@ -353,6 +390,17 @@ export default function Settings() {
   )
 
   const filtered = useMemo(() => prefs.filterSettingsGroups(groups, query), [groups, query])
+
+  const showDevicesSection = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return true
+    if ('devices private local share revoke zap machine'.includes(needle)) return true
+    return devices.some((d) =>
+      `${d.name} ${d.hardwareSummary} ${d.shareScope} ${d.availability} ${d.models.map((m) => `${m.title} ${m.modelId}`).join(' ')}`
+        .toLowerCase()
+        .includes(needle)
+    )
+  }, [query, devices])
 
   return (
     <ScrollView
@@ -464,7 +512,7 @@ export default function Settings() {
           </YStack>
         ) : null}
 
-        {filtered.length === 0 ? (
+        {filtered.length === 0 && !showDevicesSection ? (
           <YStack
             p="$6"
             bg={SETTINGS_CARD_BG}
@@ -482,23 +530,60 @@ export default function Settings() {
             </Text>
           </YStack>
         ) : (
-          filtered.map((group) => (
-            <SettingsSectionCard key={group.title} title={group.title}>
-              {group.rows.map((row, idx) => (
-                <SettingsItemRow
-                  key={row.id}
-                  icon={row.icon}
-                  label={row.label}
-                  subtitle={row.subtitle}
-                  value={row.value}
-                  trailing={row.trailing}
-                  showChevron={row.showChevron}
-                  isLast={idx === group.rows.length - 1}
-                  onPress={row.onPress}
-                />
+          <>
+            {filtered
+              .filter((group) => group.title === 'Account')
+              .map((group) => (
+                <SettingsSectionCard key={group.title} title={group.title}>
+                  {group.rows.map((row, idx) => (
+                    <SettingsItemRow
+                      key={row.id}
+                      icon={row.icon}
+                      label={row.label}
+                      subtitle={row.subtitle}
+                      value={row.value}
+                      trailing={row.trailing}
+                      showChevron={row.showChevron}
+                      isLast={idx === group.rows.length - 1}
+                      onPress={row.onPress}
+                    />
+                  ))}
+                </SettingsSectionCard>
               ))}
-            </SettingsSectionCard>
-          ))
+
+            {showDevicesSection ? (
+              <DevicesSection
+                signedIn={Boolean(credential)}
+                devices={devices}
+                loading={devicesLoading}
+                error={devicesError}
+                onRefresh={refreshDevices}
+                onShareScope={handleShareScope}
+                onControlModel={handleControlModel}
+                onRevoke={handleRevoke}
+              />
+            ) : null}
+
+            {filtered
+              .filter((group) => group.title !== 'Account')
+              .map((group) => (
+                <SettingsSectionCard key={group.title} title={group.title}>
+                  {group.rows.map((row, idx) => (
+                    <SettingsItemRow
+                      key={row.id}
+                      icon={row.icon}
+                      label={row.label}
+                      subtitle={row.subtitle}
+                      value={row.value}
+                      trailing={row.trailing}
+                      showChevron={row.showChevron}
+                      isLast={idx === group.rows.length - 1}
+                      onPress={row.onPress}
+                    />
+                  ))}
+                </SettingsSectionCard>
+              ))}
+          </>
         )}
       </YStack>
     </ScrollView>
