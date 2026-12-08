@@ -12,13 +12,23 @@ export async function models(): Promise<string[]> {
   return [...ids].sort()
 }
 
-// zen5 when the catalog carries it, else the first zen text generation, else
-// the first id at all. The modality trap: zen-<noun> ids (zen-image, zen-vl,
-// zen-voice, ...) are modality models, not chat text models, so the fallback
-// matches /^zen\d/ and never /^zen-/.
+const NON_CHAT_MODALITY =
+  /(?:^|-)(?:image|img|tts|voice|video|vl|vision|embed|embedding|audio|whisper|ocr|rerank|transcribe|speech)(?:$|-)/i
+
+// Pick a live chat text model from the catalog — never a modality SKU like
+// zen3-image, zen3-tts, zen-image, or zen-vl. Prefers the free-tier flagship
+// chat alias (`hanzo/zen`), then `zen-coder`, `zen7`, `zen6`, `zen5`, then any
+// non-modality zen text generation, then any non-modality model.
 export function defaultModel(ids: string[]): string | null {
-  if (ids.includes('zen5')) return 'zen5'
-  return ids.find((id) => /^zen\d/.test(id)) ?? ids[0] ?? null
+  for (const preferred of ['hanzo/zen', 'zen-coder', 'zen7', 'zen6', 'zen5']) {
+    if (ids.includes(preferred)) return preferred
+  }
+  return (
+    ids.find((id) => /^zen\d/.test(id) && !NON_CHAT_MODALITY.test(id)) ??
+    ids.find((id) => !NON_CHAT_MODALITY.test(id)) ??
+    ids[0] ??
+    null
+  )
 }
 
 // The vision modality: a turn with an image attached is sent here.

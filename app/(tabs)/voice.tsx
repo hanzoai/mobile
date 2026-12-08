@@ -147,7 +147,7 @@ export default function Voice() {
         method: 'POST',
         headers: { ...auth, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'zen5',
+          model: 'hanzo/zen',
           messages: [
             { role: 'system', content: 'You are Hanzo. The reply is read aloud; answer in a sentence or two.' },
             ...turns.slice(-12).map((turn) => ({ role: turn.role, content: turn.text })),
