@@ -3,12 +3,14 @@ import { Refused } from '@/lib/api'
 import { defaultModel, models } from '@/lib/models'
 import * as prefs from '@/lib/prefs'
 import {
+  classifyPrivateModelStability,
   controlRemoteModel,
   dispatchRemotePrivateChat,
   fetchLinkedPrivateDevices,
   filterPublicCatalog,
   formatDeviceModelId,
   formatModelDisplay,
+  formatPrivateModelTitle,
   getFavorites,
   isFavorite,
   isPrivateModelId,
@@ -57,6 +59,13 @@ describe('privacy scrub (isPublicCatalogAllowed)', () => {
       'zen7',
       'zen7-35b-a3b-mlx-4bit',
       'zenlm/zen7-35b-a3b-mlx-4bit',
+      'Zen7-35B-A3B-mlx-4bit-v6',
+      'Zen7-Coder-35B-A3B-mlx-4bit-exp',
+      'Zen7-Cyber-35B-A3B-mlx-4bit-exp',
+      'Zen7-Mini-35B-A3B-mlx-exp',
+      'zenlm/Zen7-Coder-35B-A3B-mlx-4bit-exp',
+      'zenlm/Zen7-Cyber-35B-A3B-mlx-4bit-exp',
+      'zenlm/Zen7-Mini-35B-A3B-mlx-exp',
       'Zen7-v2-clean/adapter',
       'Zen7-v3-deep',
       'Zen7-v4-public',
@@ -97,6 +106,10 @@ describe('privacy scrub (isPublicCatalogAllowed)', () => {
           data: [
             { id: 'hanzo/zen' },
             { id: 'zen7' },
+            { id: 'Zen7-35B-A3B-mlx-4bit-v6' },
+            { id: 'Zen7-Coder-35B-A3B-mlx-4bit-exp' },
+            { id: 'Zen7-Cyber-35B-A3B-mlx-4bit-exp' },
+            { id: 'Zen7-Mini-35B-A3B-mlx-exp' },
             { id: 'Zen7-v5-public/adapter' },
             { id: 'zenlm/zen6-nano-4b-mlx' },
             { id: 'zen3-image' },
@@ -666,5 +679,178 @@ describe('remote start/stop, device:* routing, and ZERO silent cloud fallback', 
       'POST https://api.hanzo.ai/v1/devices/src_isis/dispatch',
       'DELETE https://api.hanzo.ai/v1/devices/src_isis/dispatch/lse_ws_1',
     ])
+  })
+})
+
+describe('Zen 7 Local Private AI variants (Qualified vs Experimental & Private · Nio)', () => {
+  const ZEN7_V6 = 'Zen7-35B-A3B-mlx-4bit-v6'
+  const ZEN7_CODER = 'Zen7-Coder-35B-A3B-mlx-4bit-exp'
+  const ZEN7_CYBER = 'Zen7-Cyber-35B-A3B-mlx-4bit-exp'
+  const ZEN7_MINI = 'Zen7-Mini-35B-A3B-mlx-exp'
+
+  test('classifies stability, Private · Nio scope, crisp titles, and reasoning support for all 4 Zen 7 variants', () => {
+    expect(classifyPrivateModelStability(ZEN7_V6)).toEqual({
+      stabilityTier: 'qualified',
+      stabilityLabel: 'Qualified',
+      isDefaultFallback: true,
+    })
+    expect(classifyPrivateModelStability(`device:src_isis:local:${ZEN7_V6}`)).toEqual({
+      stabilityTier: 'qualified',
+      stabilityLabel: 'Qualified',
+      isDefaultFallback: true,
+    })
+    expect(classifyPrivateModelStability(ZEN7_CODER)).toEqual({
+      stabilityTier: 'experimental',
+      stabilityLabel: 'Experimental',
+    })
+    expect(classifyPrivateModelStability(ZEN7_CYBER)).toEqual({
+      stabilityTier: 'experimental',
+      stabilityLabel: 'Experimental',
+      privateScopeLabel: 'Private · Nio',
+    })
+    expect(classifyPrivateModelStability(ZEN7_MINI)).toEqual({
+      stabilityTier: 'experimental',
+      stabilityLabel: 'Experimental',
+    })
+    expect(classifyPrivateModelStability('Zen7-Mini-35B-A3B-mlx')).toEqual({
+      stabilityTier: 'experimental',
+      stabilityLabel: 'Experimental',
+    })
+    expect(classifyPrivateModelStability('Qwen4-35B-A3B-mlx-exp')).toEqual({
+      stabilityTier: 'experimental',
+      stabilityLabel: 'Experimental',
+    })
+    expect(classifyPrivateModelStability('zen6-nano-9b-mlx')).toEqual({
+      stabilityTier: null,
+    })
+
+    expect(formatPrivateModelTitle(ZEN7_V6)).toBe('Zen 7 35B A3B v6')
+    expect(formatPrivateModelTitle(ZEN7_CODER)).toBe('Zen 7 Coder 35B A3B')
+    expect(formatPrivateModelTitle(ZEN7_CYBER)).toBe('Zen 7 Cyber 35B A3B')
+    expect(formatPrivateModelTitle(ZEN7_MINI)).toBe('Zen 7 Mini 35B A3B')
+
+    for (const id of [ZEN7_V6, ZEN7_CODER, ZEN7_CYBER, ZEN7_MINI]) {
+      expect(supportsReasoning(id)).toBe(true)
+      expect(supportsReasoning(formatDeviceModelId('src_isis', id))).toBe(true)
+      expect(isPublicCatalogAllowed(id)).toBe(false)
+    }
+  })
+
+  test('fetchLinkedPrivateDevices exposes all 4 Zen 7 variants on isis with Qualified sorting before Experimental', async () => {
+    await store.set({ kind: 'iam', token: 'jwt-valid' })
+    const fetcher = jest.fn(async () =>
+      new Response(
+        JSON.stringify({
+          sources: [
+            {
+              id: 'src_isis',
+              name: 'isis',
+              os: 'darwin',
+              arch: 'arm64',
+              state: 'online',
+              zap: 'wss://api.hanzo.ai/v1/devices/src_isis/zap',
+              providers: [
+                {
+                  provider: 'hanzo-engine',
+                  kind: 'local_ai',
+                  state: 'ready',
+                  plan: 'available',
+                  models: [ZEN7_MINI, ZEN7_CYBER, ZEN7_CODER, ZEN7_V6],
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    )
+
+    const devices = await fetchLinkedPrivateDevices({ fetcher })
+    expect(devices).toHaveLength(1)
+    const isis = devices[0]!
+
+    // Qualified default fallback (v6) sorts first among non-running models, then Experimental alphabetically
+    expect(isis.models.map((m) => m.modelId)).toEqual([ZEN7_V6, ZEN7_CODER, ZEN7_CYBER, ZEN7_MINI])
+    expect(isis.models[0]).toMatchObject({
+      id: `device:src_isis:local:${ZEN7_V6}`,
+      title: 'Zen 7 35B A3B v6',
+      variantLabel: 'MLX 4-bit',
+      running: false,
+      supportsReasoning: true,
+      stabilityTier: 'qualified',
+      stabilityLabel: 'Qualified',
+      isDefaultFallback: true,
+    })
+    expect(isis.models[1]).toMatchObject({
+      id: `device:src_isis:local:${ZEN7_CODER}`,
+      title: 'Zen 7 Coder 35B A3B',
+      variantLabel: 'MLX 4-bit',
+      supportsReasoning: true,
+      stabilityTier: 'experimental',
+      stabilityLabel: 'Experimental',
+    })
+    expect(isis.models[1]?.privateScopeLabel).toBeUndefined()
+    expect(isis.models[2]).toMatchObject({
+      id: `device:src_isis:local:${ZEN7_CYBER}`,
+      title: 'Zen 7 Cyber 35B A3B',
+      variantLabel: 'MLX 4-bit',
+      supportsReasoning: true,
+      stabilityTier: 'experimental',
+      stabilityLabel: 'Experimental',
+      privateScopeLabel: 'Private · Nio',
+    })
+    expect(isis.models[3]).toMatchObject({
+      id: `device:src_isis:local:${ZEN7_MINI}`,
+      title: 'Zen 7 Mini 35B A3B',
+      variantLabel: 'MLX 4-bit',
+      supportsReasoning: true,
+      stabilityTier: 'experimental',
+      stabilityLabel: 'Experimental',
+    })
+  })
+
+  test('running experimental Zen 7 sorts first while Qualified v6 sorts first among non-running models', async () => {
+    await store.set({ kind: 'iam', token: 'jwt-valid' })
+    const fetcher = jest.fn(async () =>
+      new Response(
+        JSON.stringify({
+          sources: [
+            {
+              id: 'src_isis',
+              name: 'isis',
+              os: 'darwin',
+              arch: 'arm64',
+              state: 'online',
+              zap: 'wss://api.hanzo.ai/v1/devices/src_isis/zap',
+              providers: [
+                {
+                  provider: 'hanzo-engine',
+                  kind: 'local_ai',
+                  state: 'ready',
+                  plan: 'available',
+                  models: [ZEN7_MINI, ZEN7_CODER, ZEN7_V6],
+                },
+                {
+                  provider: 'hanzo-engine',
+                  kind: 'local_ai',
+                  state: 'ready',
+                  plan: 'loaded',
+                  models: [ZEN7_CYBER],
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    )
+
+    const devices = await fetchLinkedPrivateDevices({ fetcher })
+    const isis = devices[0]!
+    expect(isis.models.map((m) => m.modelId)).toEqual([ZEN7_CYBER, ZEN7_V6, ZEN7_CODER, ZEN7_MINI])
+    expect(isis.models[0]?.running).toBe(true)
+    expect(isis.models[1]?.running).toBe(false)
+    expect(isis.models[1]?.stabilityLabel).toBe('Qualified')
+    expect(isis.runningModels).toEqual([ZEN7_CYBER])
   })
 })

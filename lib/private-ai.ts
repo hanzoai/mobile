@@ -13,190 +13,45 @@ import {
   type WebSocketFactory,
 } from './zap-ws'
 
-export type ExecutionLocation = 'local' | 'remote_private' | 'cloud'
-export type DeviceAvailability = 'online' | 'offline' | 'sleeping' | 'revoked'
-export type DeviceShareScope = 'private' | 'devices' | 'team' | 'org'
-export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high'
+import {
+  classifyPrivateModelStability,
+  comparePrivateDeviceModels,
+  formatDeviceModelId,
+  formatPrivateModelTitle,
+  inferFormat,
+  inferQuant,
+  parseModelRef,
+  supportsReasoning,
+  type DeviceAvailability,
+  type DeviceShareScope,
+  type LinkedPrivateDevice,
+  type PrivateDeviceModel,
+  type ReasoningEffort,
+} from './private-ai-models'
 
-export type ParsedModelRef = {
-  kind: ExecutionLocation
-  raw: string
-  modelId: string
-  deviceId?: string
-  provider?: string
-}
-
-export type PrivateDeviceModel = {
-  id: string
-  modelId: string
-  title: string
-  variantLabel: string
-  provider: string
-  running: boolean
-  supportsReasoning: boolean
-}
-
-export type LinkedPrivateDevice = {
-  id: string
-  name: string
-  availability: DeviceAvailability
-  hardwareSummary: string
-  os?: string
-  arch?: string
-  ramGb?: number
-  vramGb?: number
-  gpuName?: string
-  shareScope: DeviceShareScope
-  owned: boolean
-  ownerLabel?: string
-  models: PrivateDeviceModel[]
-  runningModels: string[]
-  zapUrl?: string
-  lastSeen?: string
-}
+export {
+  classifyPrivateModelStability,
+  comparePrivateDeviceModels,
+  filterPublicCatalog,
+  formatDeviceModelId,
+  formatModelDisplay,
+  formatPrivateModelTitle,
+  isPrivateModelId,
+  isPublicCatalogAllowed,
+  parseModelRef,
+  supportsReasoning,
+  type DeviceAvailability,
+  type DeviceShareScope,
+  type ExecutionLocation,
+  type LinkedPrivateDevice,
+  type ModelStabilityTier,
+  type ParsedModelRef,
+  type PrivateDeviceModel,
+  type PrivateModelStability,
+  type ReasoningEffort,
+} from './private-ai-models'
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
-
-// Privacy invariant: private research models, unreleased Zen 7 checkpoints,
-// interim adapters, and internal weights must NEVER appear in public catalogs.
-const PRIVATE_RESEARCH_PATTERNS: readonly RegExp[] = [
-  /(?:^|\/|:|-|_)zen-?7(?:$|\/|:|-|_|\.|[a-z0-9])/i,
-  /(?:^|\/|-|_)v[2-5]-(?:clean|deep|public)(?:$|\/|-|_)/i,
-  /(?:^|\/)adapter(?:$|\/|[-_])/i,
-  /(?:^|\/|:|-|_)(?:satori|sekai|kai-internal|kai-alpha|mode-bank)(?:$|\/|:|-|_)/i,
-  /(?:^|\/)internal[-_]/i,
-]
-
-export function isPublicCatalogAllowed(idOrRepo: string): boolean {
-  const value = (idOrRepo ?? '').trim()
-  if (!value) return false
-  return !PRIVATE_RESEARCH_PATTERNS.some((re) => re.test(value))
-}
-
-export function filterPublicCatalog(ids: readonly string[]): string[] {
-  return ids.filter((id) => isPublicCatalogAllowed(id))
-}
-
-// Canonical model ID parsing:
-//  - `local:<id>` -> local on-device execution
-//  - `device:<deviceId>:local:<modelId>` (or `device:<deviceId>:<provider>:<modelId>`,
-//    `device:<deviceId>:<modelId>`, `team:<deviceId>:<provider>:<modelId>`) -> private remote
-//  - everything else -> cloud
-export function parseModelRef(raw?: string | null): ParsedModelRef {
-  const value = (raw ?? '').trim()
-  if (!value) return { kind: 'cloud', raw: '', modelId: '' }
-
-  if (value.startsWith('local:')) {
-    return {
-      kind: 'local',
-      raw: value,
-      modelId: value.slice('local:'.length).trim(),
-    }
-  }
-
-  if (value.startsWith('device:') || value.startsWith('team:')) {
-    const prefix = value.startsWith('team:') ? 'team:' : 'device:'
-    const rest = value.slice(prefix.length)
-    const parts = rest.split(':')
-    const deviceId = (parts[0] ?? '').trim()
-    if (parts.length >= 3) {
-      const provider = (parts[1] ?? '').trim() || 'local'
-      const modelId = parts.slice(2).join(':').trim()
-      return { kind: 'remote_private', raw: value, deviceId, provider, modelId }
-    }
-    const modelId = parts.slice(1).join(':').trim()
-    return { kind: 'remote_private', raw: value, deviceId, provider: 'local', modelId }
-  }
-
-  return { kind: 'cloud', raw: value, modelId: value }
-}
-
-export function isPrivateModelId(raw?: string | null): boolean {
-  const kind = parseModelRef(raw).kind
-  return kind === 'local' || kind === 'remote_private'
-}
-
-export function formatDeviceModelId(deviceId: string, modelId: string, provider = 'local'): string {
-  return `device:${deviceId.trim()}:${provider.trim() || 'local'}:${modelId.trim()}`
-}
-
-const NON_REASONING_RE = /(?:^|[-_/])(image|img|tts|voice|video|vl|vision|embed|embedding|audio|whisper|ocr|rerank|nano-0\.6b|nano-2b)(?:$|[-_/])/i
-const REASONING_RE = /(?:think|reason|r1\b|zen7(?:$|[-_/.\d])|zen6-nano-[49]b|zen-eco-4b|hanzo\/zen\b|zen-coder|zen6\b|zen5-coder|qwen3|qwen4|o1\b|o3\b|o4\b|claude-3\.7|claude-4|opus|sonnet|deepseek-r|coder)/i
-
-export function supportsReasoning(modelId?: string | null): boolean {
-  const parsed = parseModelRef(modelId)
-  const target = (parsed.modelId || parsed.raw).toLowerCase()
-  if (!target || NON_REASONING_RE.test(target)) return false
-  return REASONING_RE.test(target)
-}
-
-function inferFormat(repoOrId: string): 'MLX' | 'GGUF' | 'Safetensors' {
-  const lower = repoOrId.toLowerCase()
-  if (lower.includes('mlx')) return 'MLX'
-  if (lower.includes('gguf')) return 'GGUF'
-  return 'Safetensors'
-}
-
-function inferQuant(repoOrId: string): string {
-  const match = repoOrId.match(/\b(Q[2-8]_[A-Z0-9_]+|Q[2-8]|FP8|FP16|BF16|INT4|INT8|[23468]-?bit|4bit|8bit)\b/i)
-  if (match?.[1]) {
-    const raw = match[1].toUpperCase()
-    if (/^[23468]BIT$/.test(raw)) return `${raw[0]}-bit`
-    return raw
-  }
-  if (/mlx/i.test(repoOrId)) return '4-bit'
-  if (/gguf/i.test(repoOrId)) return 'Q4_K_M'
-  return 'BF16'
-}
-
-export function formatPrivateModelTitle(repoOrId: string): string {
-  const leaf = (repoOrId.split('/').filter(Boolean).pop() ?? repoOrId).trim()
-  const stripped = leaf
-    .replace(/[-_.](?:mlx|gguf|safetensors|awq|gptq|exl2|fp8|fp16|bf16|int4|int8|q[2-8](?:_[a-z0-9_]+)?|[23468]-?bit|agent|instruct|thinking|chat)(?=$|[-_.])/gi, '')
-    .replace(/[-_.]+/g, '-')
-    .replace(/^-|-$/g, '')
-  const key = stripped || leaf
-  return key
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map((part) => {
-      if (/^zen\d+$/i.test(part)) return `Zen ${part.slice(3)}`
-      if (/^qwen\d+(?:\.\d+)?$/i.test(part)) return `Qwen ${part.slice(4)}`
-      if (/^\d+(?:\.\d+)?[bm]$/i.test(part)) return part.toUpperCase()
-      if (/^a\d+b$/i.test(part)) return part.toUpperCase()
-      if (/^v\d+(?:\.\d+)?$/i.test(part)) return part.toLowerCase()
-      if (/^vl$/i.test(part)) return 'VL'
-      return part.charAt(0).toUpperCase() + part.slice(1)
-    })
-    .join(' ')
-}
-
-export function formatModelDisplay(
-  raw?: string | null,
-  devices: readonly LinkedPrivateDevice[] = []
-): { title: string; subtitle?: string; location: ExecutionLocation } {
-  const parsed = parseModelRef(raw)
-  if (parsed.kind === 'local') {
-    return {
-      title: formatPrivateModelTitle(parsed.modelId || parsed.raw),
-      subtitle: 'Local Private AI',
-      location: 'local',
-    }
-  }
-  if (parsed.kind === 'remote_private') {
-    const dev = devices.find((d) => d.id === parsed.deviceId)
-    const devName = dev?.name ?? parsed.deviceId ?? 'Private device'
-    return {
-      title: formatPrivateModelTitle(parsed.modelId || parsed.raw),
-      subtitle: `Private · ${devName}`,
-      location: 'remote_private',
-    }
-  }
-  return {
-    title: parsed.raw || 'model',
-    location: 'cloud',
-  }
-}
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0'])
 
@@ -360,18 +215,26 @@ export async function fetchLinkedPrivateDevices(opts?: {
 
     const models: PrivateDeviceModel[] = []
     const runningModels: string[] = []
-    const seen = new Set<string>()
+    const seenByKey = new Map<string, PrivateDeviceModel>()
 
     const pushModel = (rawModel: string, running: boolean, rawProvider?: string) => {
       const clean = rawModel.trim().replace(/^local:/i, '').replace(/^hanzo-local\//i, '')
-      if (!clean || clean === 'default' || seen.has(clean.toLowerCase())) return
-      seen.add(clean.toLowerCase())
+      if (!clean || clean === 'default') return
+      const key = clean.toLowerCase()
+      const existing = seenByKey.get(key)
+      if (existing) {
+        if (running && !existing.running) {
+          existing.running = true
+          runningModels.push(existing.modelId)
+        }
+        return
+      }
       const provider =
         rawProvider && !/^(hanzo-engine|hanzod|local)$/i.test(rawProvider.trim())
           ? rawProvider.trim()
           : 'local'
       const canonicalId = formatDeviceModelId(id, clean, provider)
-      models.push({
+      const entry: PrivateDeviceModel = {
         id: canonicalId,
         modelId: clean,
         title: formatPrivateModelTitle(clean),
@@ -379,7 +242,10 @@ export async function fetchLinkedPrivateDevices(opts?: {
         provider,
         running,
         supportsReasoning: supportsReasoning(clean),
-      })
+        ...classifyPrivateModelStability(clean),
+      }
+      seenByKey.set(key, entry)
+      models.push(entry)
       if (running) runningModels.push(clean)
     }
 
@@ -401,7 +267,7 @@ export async function fetchLinkedPrivateDevices(opts?: {
       }
     }
 
-    models.sort((a, b) => Number(b.running) - Number(a.running) || a.title.localeCompare(b.title))
+    models.sort(comparePrivateDeviceModels)
 
     out.push({
       id,

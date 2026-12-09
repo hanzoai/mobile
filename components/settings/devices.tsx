@@ -2,6 +2,7 @@ import { Button, Separator, Spinner, Text, XStack, YStack } from '@hanzo/gui'
 import { Laptop, Play, RefreshCw, Square, Trash2 } from '@hanzogui/lucide-icons-2'
 import { useState } from 'react'
 
+import { PrivateModelBadges } from '@/components/private-model-badges'
 import {
   SETTINGS_CARD_BG,
   SETTINGS_CARD_BORDER,
@@ -243,13 +244,20 @@ export function DevicesSection(props: {
                             borderTopWidth={mIdx > 0 ? 1 : 0}
                             borderColor="rgba(255,255,255,0.06)"
                           >
-                            <YStack flex={1} minW={0} gap={1}>
+                            <YStack flex={1} minW={0} gap={3}>
                               <Text color="#fafafa" fontSize={13} fontWeight="500" numberOfLines={1}>
                                 {item.title}
                               </Text>
-                              <Text color="rgba(250,250,250,0.44)" fontSize={11} numberOfLines={1}>
-                                {item.variantLabel} · {item.running && online ? 'Running' : 'Stopped'}
-                              </Text>
+                              <XStack items="center" gap="$1.5" flexWrap="wrap">
+                                <Text color="rgba(250,250,250,0.44)" fontSize={11} numberOfLines={1}>
+                                  {item.variantLabel} · {item.running && online ? 'Running' : 'Stopped'}
+                                </Text>
+                                <PrivateModelBadges
+                                  stabilityTier={item.stabilityTier}
+                                  stabilityLabel={item.stabilityLabel}
+                                  privateScopeLabel={item.privateScopeLabel}
+                                />
+                              </XStack>
                             </YStack>
                             {online ? (
                               <Button

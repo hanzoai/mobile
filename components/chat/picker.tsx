@@ -3,8 +3,10 @@ import { Check, Play, RefreshCw, Search, Square, Star, X } from '@hanzogui/lucid
 import { useMemo, useState } from 'react'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { PrivateModelBadges } from '@/components/private-model-badges'
 import type { Refusal } from '@/lib/api'
 import {
+  classifyPrivateModelStability,
   formatModelDisplay,
   supportsReasoning,
   type LinkedPrivateDevice,
@@ -77,7 +79,9 @@ export function Picker(props: {
     return props.favorites.filter((fav) => {
       if (!needle) return true
       const display = formatModelDisplay(fav, props.devices)
-      const hay = `${fav} ${display.title} ${display.subtitle ?? ''}`.toLowerCase()
+      const stability = display.location === 'cloud' ? null : classifyPrivateModelStability(fav)
+      const hay =
+        `${fav} ${display.title} ${display.subtitle ?? ''} ${stability?.stabilityLabel ?? ''} ${stability?.privateScopeLabel ?? ''}`.toLowerCase()
       return hay.includes(needle)
     })
   }, [props.favorites, props.devices, needle])
@@ -90,7 +94,9 @@ export function Picker(props: {
         const matchingModels = deviceMatches
           ? device.models
           : device.models.filter((m) =>
-              `${m.title} ${m.modelId} ${m.variantLabel}`.toLowerCase().includes(needle)
+              `${m.title} ${m.modelId} ${m.variantLabel} ${m.stabilityLabel ?? ''} ${m.privateScopeLabel ?? ''}`
+                .toLowerCase()
+                .includes(needle)
             )
         if (!deviceMatches && matchingModels.length === 0) return null
         return { ...device, models: matchingModels }
@@ -264,6 +270,7 @@ export function Picker(props: {
                 >
                   {filteredFavorites.map((fav, idx) => {
                     const display = formatModelDisplay(fav, props.devices)
+                    const stability = display.location === 'cloud' ? null : classifyPrivateModelStability(fav)
                     const selected = fav === props.model
                     return (
                       <XStack
@@ -282,13 +289,22 @@ export function Picker(props: {
                           props.onClose()
                         }}
                       >
-                        <YStack flex={1} gap={2}>
+                        <YStack flex={1} minW={0} gap={3}>
                           <Text color={selected ? '#ffffff' : '#e4e4e7'} fontSize={14} fontWeight={selected ? '600' : '500'} numberOfLines={1}>
                             {display.title}
                           </Text>
-                          <Text color="rgba(255,255,255,0.45)" fontSize={11} numberOfLines={1}>
-                            {display.subtitle ?? 'Cloud'}
-                          </Text>
+                          <XStack items="center" gap="$1.5" flexWrap="wrap">
+                            <Text color="rgba(255,255,255,0.45)" fontSize={11} numberOfLines={1}>
+                              {display.subtitle ?? 'Cloud'}
+                            </Text>
+                            {stability ? (
+                              <PrivateModelBadges
+                                stabilityTier={stability.stabilityTier}
+                                stabilityLabel={stability.stabilityLabel}
+                                privateScopeLabel={stability.privateScopeLabel}
+                              />
+                            ) : null}
+                          </XStack>
                         </YStack>
                         <XStack items="center" gap="$1.5">
                           {selected ? <Check size={15} color="#ffffff" /> : null}
@@ -451,7 +467,7 @@ export function Picker(props: {
                               >
                                 <XStack items="center" gap="$2.5" flex={1} minW={0}>
                                   <StatusDot active={online && item.running} />
-                                  <YStack flex={1} minW={0} gap={2}>
+                                  <YStack flex={1} minW={0} gap={3}>
                                     <Text
                                       color={selected ? '#ffffff' : '#e4e4e7'}
                                       fontSize={14}
@@ -460,9 +476,16 @@ export function Picker(props: {
                                     >
                                       {item.title}
                                     </Text>
-                                    <Text color="rgba(255,255,255,0.45)" fontSize={11} numberOfLines={1}>
-                                      {item.variantLabel}
-                                    </Text>
+                                    <XStack items="center" gap="$1.5" flexWrap="wrap">
+                                      <Text color="rgba(255,255,255,0.45)" fontSize={11} numberOfLines={1}>
+                                        {item.variantLabel}
+                                      </Text>
+                                      <PrivateModelBadges
+                                        stabilityTier={item.stabilityTier}
+                                        stabilityLabel={item.stabilityLabel}
+                                        privateScopeLabel={item.privateScopeLabel}
+                                      />
+                                    </XStack>
                                   </YStack>
                                 </XStack>
 
