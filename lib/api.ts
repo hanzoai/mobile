@@ -1,8 +1,13 @@
 import { token } from './store'
 
 export const base = 'https://api.hanzo.ai'
+export const DEFAULT_LOCAL_HANZOD_BASE = 'http://127.0.0.1:3690'
 
 let activeBase = base
+
+export function isLocalBase(url = activeBase): boolean {
+  return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]|[^/]+\.zt)(:\d+)?(\/|$)/i.test(url)
+}
 
 export function setBase(next: string | null | undefined): void {
   const trimmed = next?.trim().replace(/\/+$/, '')

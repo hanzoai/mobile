@@ -2,9 +2,19 @@
 
 [![Open in Hanzo](https://hanzo.app/badges/open-in-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/mobile&ref=main&action=open) [![Edit with Hanzo](https://hanzo.app/badges/edit-with-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/mobile&ref=main&action=edit) [![Deploy with Hanzo](https://hanzo.app/badges/deploy-with-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/mobile&ref=main&action=deploy)
 
-The native Hanzo AI app for iOS and Android: chat, tasks, voice, image
-generation, and unified `gen` agentic harness control for Cloud and local
-`hanzod`. The AI follows you out of the app — while work runs, leaving the app
+The native Hanzo AI app and open-source mobile framework/SDK for iOS and Android: chat, tasks, voice, image generation, and unified `gen` agentic harness control for Cloud and local `hanzod`.
+
+### Open Source Edition — Local Private AI (Zen 7 Free for Life)
+
+Build and run the Open Source Edition completely privately against your own **`hanzod`** (`http://127.0.0.1:3690` or `<device>.<org>.zt:3690`) running **Zen 7** — **free for life, forever**, with zero cloud dependency:
+
+```bash
+curl -fsSL https://hanzo.sh | sh
+hanzo start
+pnpm install && pnpm start
+```
+
+The AI follows you out of the app — while work runs, leaving the app
 drops it into picture-in-picture on both platforms, and a home-screen widget
 shows the latest activity with quick actions.
 
