@@ -19,10 +19,10 @@ const NON_CHAT_MODALITY =
 
 // Pick a live chat text model from the catalog — never a modality SKU like
 // zen3-image, zen3-tts, zen-image, or zen-vl. Prefers the free-tier flagship
-// chat alias (`hanzo/zen`), then `zen-coder`, `zen6`, `zen5`, then any
+// chat alias (`hanzo/zen`), then `zen7`, `zen-coder`, `zen6`, `zen5`, then any
 // non-modality zen text generation, then any non-modality model.
 export function defaultModel(ids: string[]): string | null {
-  for (const preferred of ['hanzo/zen', 'zen-coder', 'zen6', 'zen5']) {
+  for (const preferred of ['hanzo/zen', 'zen7', 'zen-coder', 'zen6', 'zen5']) {
     if (ids.includes(preferred)) return preferred
   }
   return (

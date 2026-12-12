@@ -39,3 +39,7 @@ test('models() reads the OpenAI envelope, dedupes and sorts', async () => {
     globalThis.fetch = real
   }
 })
+
+test('zen7 (local hanzod default) beats zen6/zen5 when hanzo/zen is absent', () => {
+  expect(defaultModel(['zen-image', 'zen5', 'zen6', 'zen7'])).toBe('zen7')
+})
