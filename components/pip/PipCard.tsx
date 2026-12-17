@@ -1,6 +1,7 @@
 import { Text, XStack, YStack } from '@hanzo/gui'
 import { useEffect, useState } from 'react'
 
+import { activeBrand } from '@/lib/brand'
 import { usePip, type Status } from '@/lib/pip'
 
 // The face of the miniature window on Android. The OS shrinks the whole
@@ -23,7 +24,7 @@ function Face({ status }: { status: Status | null }) {
     <YStack t={0} l={0} r={0} b={0} z={1000} position="absolute" bg="$background" p="$3" justify="space-between">
       <XStack items="center" justify="space-between">
         <Text color="$color" fontSize={11} fontWeight="700" letterSpacing={0.5}>
-          Hanzo
+          {activeBrand.name}
         </Text>
         <Elapsed since={status?.startedAt} />
       </XStack>

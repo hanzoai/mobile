@@ -6,6 +6,7 @@ import { FlatList, KeyboardAvoidingView, Platform } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { refuse, type Refusal } from '@/lib/api'
+import { activeBrand } from '@/lib/brand'
 import { defaultModel, models, vision } from '@/lib/models'
 import * as prefs from '@/lib/prefs'
 import {
@@ -236,10 +237,10 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
           gap="$2.5"
         >
           <Text color="#ffffff" fontSize={18} fontWeight="600">
-            {ephemeral ? 'Private chat' : 'Hanzo Local Mode'}
+            {ephemeral ? 'Private chat' : `${activeBrand.name} Local Mode`}
           </Text>
           <Text color="rgba(250,250,250,0.58)" fontSize={14} lineHeight={20}>
-            Sign in with Hanzo ID for cloud models and linked private devices, or configure a local node in Settings.
+            {`Sign in with ${activeBrand.iamLabel} for cloud models and linked private devices, or configure a local node in Settings.`}
           </Text>
           <XStack gap="$2.5" mt="$2">
             <Button
@@ -366,7 +367,7 @@ export function Chat({ ephemeral }: { ephemeral?: boolean }) {
         {messages.length === 0 ? (
           <YStack flex={1} items="center" justify="center" p="$6" gap="$2">
             <Text color="$color" fontSize={18} fontWeight="600">
-              {ephemeral ? 'Private' : 'Hanzo'}
+              {ephemeral ? 'Private' : activeBrand.name}
             </Text>
             <Text color="$color10" fontSize={14} text="center" lineHeight={20}>
               {ephemeral

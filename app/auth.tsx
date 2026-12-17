@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { ClipPath, Defs, G, LinearGradient, Path, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg'
 
 import { currentBase, reason, refusal, v1 } from '@/lib/api'
+import { activeBrand } from '@/lib/brand'
 import * as prefs from '@/lib/prefs'
 import * as store from '@/lib/store'
 import * as oauth from '@/lib/oauth'
@@ -115,7 +116,7 @@ export default function Auth() {
   const redirect = oauth.redirectUri
   const [request, response, prompt] = useAuthRequest(
     {
-      clientId: store.client,
+      clientId: oauth.client,
       redirectUri: redirect,
       scopes: ['openid', 'profile', 'email', 'offline_access'],
     },
@@ -224,7 +225,22 @@ export default function Auth() {
         >
           <YStack width="100%" maxW={380} self="center" items="center" gap="$4">
             <YStack items="center" gap="$3.5" mb="$1" width="100%">
-              <HanzoAppSquircle size={64} />
+              {activeBrand.id === 'hanzo' ? (
+                <HanzoAppSquircle size={64} />
+              ) : (
+                <Svg width={64} height={64} viewBox="0 0 1024 1024" accessibilityLabel={`${activeBrand.name} App`}>
+                  <Path d={SHELL_PATH} fill="#0a0a0c" />
+                  <Path d={RIM_PATH} fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="10" />
+                  {activeBrand.id === 'lux' ? (
+                    <Polygon points="236,304 788,304 512,776" fill="#ffffff" />
+                  ) : (
+                    <Path
+                      d="M 284,304 L 740,304 L 740,384 L 408,640 L 740,640 L 740,720 L 284,720 L 284,640 L 616,384 L 284,384 Z"
+                      fill="#ffffff"
+                    />
+                  )}
+                </Svg>
+              )}
               <Text
                 color="#ffffff"
                 fontSize={24}
@@ -232,7 +248,7 @@ export default function Auth() {
                 letterSpacing={-0.6}
                 text="center"
               >
-                Sign in to Hanzo
+                {activeBrand.id === 'hanzo' ? 'Sign in to Hanzo' : `Sign in to ${activeBrand.name}`}
               </Text>
             </YStack>
 
@@ -286,7 +302,7 @@ export default function Auth() {
                 onPress={() => startOidc()}
                 icon={exchanging ? <Spinner color="#09090b" /> : undefined}
               >
-                Continue with Hanzo ID
+                {activeBrand.id === 'hanzo' ? 'Continue with Hanzo ID' : `Continue with ${activeBrand.iamLabel}`}
               </Button>
             </YStack>
 

@@ -1,6 +1,7 @@
+import { activeBrand } from './brand'
 import { token } from './store'
 
-export const base = 'https://api.hanzo.ai'
+export const base = activeBrand.cloudApi
 export const DEFAULT_LOCAL_HANZOD_BASE = 'http://127.0.0.1:3690'
 
 let activeBase = base
@@ -71,7 +72,7 @@ export class Refused extends Error {
 
 export function refuse(error: unknown): Refusal {
   if (error instanceof Refused) return { kind: error.kind, message: error.message }
-  return refusal(0, 'Could not reach api.hanzo.ai. Check the connection and try again.')
+  return refusal(0, `Could not reach ${activeBrand.cloudHost}. Check the connection and try again.`)
 }
 
 // What the server itself said, from a strict-JSON body only: msg,
@@ -113,7 +114,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
       },
     })
   } catch {
-    throw new Refused(0, refusal(0, 'Could not reach api.hanzo.ai. Check the connection and try again.'))
+    throw new Refused(0, refusal(0, `Could not reach ${activeBrand.cloudHost}. Check the connection and try again.`))
   }
   if (!response.ok) {
     const body = await response.text().catch(() => '')

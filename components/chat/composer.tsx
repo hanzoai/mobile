@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router'
 import { useState, useSyncExternalStore } from 'react'
 import { Image, Platform } from 'react-native'
 
+import { activeBrand } from '@/lib/brand'
 import * as draft from './draft'
 import type { Shot } from './draft'
 
@@ -92,7 +93,7 @@ export function Composer(props: {
           flex={1}
           value={text}
           onChangeText={setText}
-          placeholder="Message Hanzo"
+          placeholder={`Message ${activeBrand.name}`}
           placeholderTextColor="$color10"
           bg="$color2"
           borderWidth={1}

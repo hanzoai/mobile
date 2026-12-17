@@ -24,6 +24,7 @@ import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { activeBrand } from '@/lib/brand'
 import { DevicesSection } from '@/components/settings/devices'
 import {
   SETTINGS_CARD_BG,
@@ -257,8 +258,8 @@ export default function Settings() {
           {
             id: 'account-issuer',
             label: 'Identity',
-            subtitle: 'OIDC PKCE · hanzo.ai',
-            value: 'Hanzo ID',
+            subtitle: `OIDC PKCE · ${activeBrand.iamIssuer.replace(/^https?:\/\//, '')}`,
+            value: activeBrand.iamLabel,
             icon: <Shield size={16} color="#a1a1aa" />,
           },
           {
@@ -349,6 +350,13 @@ export default function Settings() {
             ),
           },
           {
+            id: 'local-chain',
+            label: 'Default Chain',
+            subtitle: `${activeBrand.chain.name} · ${activeBrand.chain.token}`,
+            value: `Chain ${activeBrand.chain.chainId}`,
+            icon: <Globe size={16} color="#a1a1aa" />,
+          },
+          {
             id: 'local-endpoint',
             label: 'Node Endpoint',
             subtitle: currentPrefs.localNodeUrl,
@@ -371,16 +379,16 @@ export default function Settings() {
           {
             id: 'about-package',
             label: 'Bundle ID',
-            value: 'ai.hanzo.mobile',
+            value: activeBrand.iosBundleId,
             icon: <Smartphone size={16} color="#a1a1aa" />,
           },
           {
             id: 'about-privacy',
             label: 'Privacy & Terms',
-            subtitle: 'hanzo.ai/privacy',
+            subtitle: activeBrand.privacyLabel,
             icon: <ExternalLink size={16} color="#a1a1aa" />,
             showChevron: true,
-            onPress: () => void Linking.openURL('https://hanzo.ai/privacy'),
+            onPress: () => void Linking.openURL(activeBrand.privacyUrl),
           },
         ],
       },
