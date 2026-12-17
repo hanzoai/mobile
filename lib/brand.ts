@@ -45,7 +45,7 @@ const HANZO: MobileBrandConfig = {
     chainId: 36963,
     token: '$AI',
     rpc: 'https://rpc.hanzo.ai/ext/bc/C/rpc',
-    localRpc: 'http://127.0.0.1:3690/v1/chain/hanzo/rpc',
+    localRpc: 'http://127.0.0.1:19630/v1/chain/hanzo/rpc',
     explorer: 'https://explorer.hanzo.ai',
   },
 }
@@ -69,7 +69,7 @@ const ZOO: MobileBrandConfig = {
     chainId: 200200,
     token: '$ZOO',
     rpc: 'https://rpc.zoo.network/ext/bc/C/rpc',
-    localRpc: 'http://127.0.0.1:3690/v1/chain/zoo/rpc',
+    localRpc: 'http://127.0.0.1:19630/v1/chain/zoo/rpc',
     explorer: 'https://explorer.zoo.network',
   },
 }
@@ -93,7 +93,7 @@ const LUX: MobileBrandConfig = {
     chainId: 96369,
     token: '$LUX',
     rpc: 'https://api.lux.network/ext/bc/C/rpc',
-    localRpc: 'http://127.0.0.1:3690/v1/chain/lux/rpc',
+    localRpc: 'http://127.0.0.1:19630/v1/chain/c/rpc',
     explorer: 'https://explorer.lux.network',
   },
 }
